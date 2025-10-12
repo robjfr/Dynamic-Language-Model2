@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+"""
+Pure Brian2 HRR Network Implementation
+Clean implementation with universal activity-gated synapses
+"""
+
+import numpy as np
+import brian2 as b2
+from brian2 import *
+import matplotlib.pyplot as plt
+
+class HRRNetwork:
+    """Clean Brian2 HRR network with universal activity-gated synapses"""
+
+    def __init__(self, config=None):
+        """Initialize Brian2 HRR network"""
+
+        # Default configuration (match NEST: 30 neurons per letter × 26 letters = 780)
+        self.config = {
+            'num_representation_neurons': 780,  # 30 neurons per letter × 26 letters
+            'num_inhibitory_neurons': 50,
+            'simulation_time': 1000,  # ms
+            'input_rate': 50,  # Hz
+
+            # Universal synapse parameters
+            'taupre': 20*ms,
+            'taupost': 20*ms,
+            'eta_forward': 0.01,    # Learning rate for competitive STDP (enabled)
+            'eta_backward': 0.01,   # Learning rate for E->I connections (now static)
+            'alpha_forward': 1.0,   # Balance for STDP-like
+            'alpha_backward': 2.0,  # Balance for E->I connections (now static)
+            'activity_threshold': 0.1,
+            'wmax': 20.0,
+            'wmin': 0.0,
+        }
+
+        if config:
+            self.config.update(config)
+
+        # Set Brian2 preferences
+        b2.prefs.codegen.target = 'numpy'
+        b2.start_scope()
+
+        self._create_neurons()
+        self._initialize_temporal_codes()
+        self._create_universal_synapses()
+        self._setup_monitoring()
+        self._create_network()
+
+        print(f"✅ Created clean Brian2 HRR network")
+        print(f"   📊 {self.config['num_representation_neurons']} representation neurons")
+        print(f"   📊 {self.config['num_inhibitory_neurons']} inhibitory neurons")
+        print(f"   🔗 Universal activity-gated synapses enabled")
+
+    def _create_neurons(self):
+        """Create neuron populations"""
+
+        # Neuron model (LIF) with synaptic current decay
+        neuron_eqs = '''
+        dv/dt = (E_L - v + I_syn * R_m) / tau_m : volt
+        dI_syn/dt = -I_syn / tau_syn : amp  # Exponential decay for synaptic currents
+        tau_m : second (constant)
+        tau_syn : second (constant)
+        E_L : volt (constant)
+        V_th : volt (constant)
+        V_reset : volt (constant)
+        R_m : ohm (constant)
+        '''
+
+        # Representation neurons (excitatory)
+        self.representation_neurons = NeuronGroup(
+            self.config['num_representation_neurons'],
+            neuron_eqs,
+            threshold='v > V_th',
+            reset='v = V_reset',
+            #method='euler'  # Or 'exponential_euler' for stability
+			method='exponential_euler'
+        )
+
+        # Inhibitory neurons
+        self.inhibitory_neurons = NeuronGroup(
+            self.config['num_inhibitory_neurons'],
+            neuron_eqs,
+            threshold='v > V_th',
+            reset='v = V_reset',
+            method='euler'
+        )
+
+        # Set neuron parameters (tuned for activity)
+        for neurons in [self.representation_neurons, self.inhibitory_neurons]:
+            neurons.tau_m = 20 * ms
+            neurons.tau_syn = 5 * ms  # Decay time for I_syn
+            neurons.E_L = -70 * mV
+            neurons.V_th = -50 * mV
+            neurons.V_reset = -70 * mV
+            neurons.R_m = 100 * Mohm
+            neurons.I_syn = 0 * amp  # Explicit initial current (defaults to 0 anyway)
+            neurons.v = -70 * mV + 10 * mV * rand()  # Add noise to initial conditions
+
+    def _initialize_temporal_codes(self):
+        """Initialize Johnson & Venayagamoorthy temporal delay codes for letters"""
+        print("⏰ Initializing temporal delay codes (Johnson & Venayagamoorthy style)...")
+
+        # Parameters matching NEST implementation
+        self.n_input_neurons = 120  # Expanded input pool for polychronous chains
+        self.spikes_per_letter = 30  # Reduced spike density for clearer patterns
+        self.max_delay = 8.0  # Letter pattern duration in ms
+
+        # Assign exclusive letter groups to representation neurons
+        self._assign_exclusive_letter_groups()
+
+        # Create temporal codes for all 26 letters
+        import string
+        self.letter_temporal_codes = {}
+        self.chain_structures = {}
+
+        all_letters = list(string.ascii_lowercase)
+        for letter in all_letters:
+            if letter not in self.phoneme_to_hidden_group:
+                print(f"   ❌ No neuron group assigned for letter '{letter}'")
+                continue
+
+            # Get assigned neurons for this letter
+            selected_neurons = np.array(self.phoneme_to_hidden_group[letter])
+            print(f"   📌 Letter '{letter}': {len(selected_neurons)} neurons from exclusive group")
+
+            # Generate 6 parallel polychronous chains for robust detection
+            chains_per_letter = 6
+            neurons_per_chain = len(selected_neurons) // chains_per_letter
+            all_delays = []
+            all_neurons = []
+            letter_chains = []
+
+            print(f"   🔍 DEBUG: Letter '{letter}' has {len(selected_neurons)} neurons total")
+            print(f"   🔍 DEBUG: {chains_per_letter} chains, {neurons_per_chain} neurons per chain")
+            print(f"   🔍 DEBUG: Selected neurons range: {np.min(selected_neurons)} to {np.max(selected_neurons)}")
+
+            for chain_idx in range(chains_per_letter):
+                # Each chain starts with slight offset for parallel operation
+                chain_start_offset = 0.1 + (chain_idx * 0.1)  # Start timing
+
+                # Select neurons for this chain
+                chain_start = chain_idx * neurons_per_chain
+                chain_end = min(chain_start + neurons_per_chain, len(selected_neurons))
+                chain_neurons = selected_neurons[chain_start:chain_end].copy()
+
+                print(f"     🔗 Chain {chain_idx}: neurons {chain_start}-{chain_end-1} = {len(chain_neurons)} neurons")
+                if len(chain_neurons) > 0:
+                    print(f"        Neuron IDs: {chain_neurons[:3]}...{chain_neurons[-3:] if len(chain_neurons) > 3 else chain_neurons}")
+                else:
+                    print(f"        ⚠️ EMPTY CHAIN! No neurons assigned")
+
+                # Generate random spike times within 8ms window
+                letter_num = ord(letter.lower()) - ord('a')
+                unique_seed = (letter_num * 7 + chain_idx * 13) % 10000
+                np.random.seed(unique_seed)
+
+                chain_delays = []
+                for spike_idx in range(len(chain_neurons)):
+                    if spike_idx == 0:
+                        # First neuron starts near beginning with small random offset
+                        random_offset = np.random.uniform(0, 1.0)  # 0-1ms random start
+                        chain_delays.append(chain_start_offset + random_offset)
+                    else:
+                        # Each subsequent neuron gets random time within 8ms window
+                        random_time = np.random.uniform(0.5, 7.5)  # Random time 0.5-7.5ms
+                        chain_delays.append(chain_start_offset + random_time)
+
+                chain_delays = np.array(chain_delays)
+
+                # Store chain information
+                letter_chains.append({
+                    'neurons': chain_neurons,
+                    'delays': chain_delays,
+                    'chain_idx': chain_idx
+                })
+
+                all_delays.extend(chain_delays)
+                all_neurons.extend(chain_neurons)
+
+            # Store temporal code for this letter
+            self.letter_temporal_codes[letter] = {
+                'neurons': np.array(all_neurons),
+                'delays': np.array(all_delays),
+                'chains': letter_chains,
+                'duration': 8.0  # ms
+            }
+
+            print(f"   ✅ FINAL: Letter '{letter}' has {len(all_neurons)} total spike neurons")
+            print(f"        Expected: 30, Actual: {len(all_neurons)}")
+            if len(all_neurons) > 0:
+                print(f"        Neuron range: {np.min(all_neurons)} to {np.max(all_neurons)}")
+                print(f"        Unique neurons: {len(np.unique(all_neurons))} (should match total)")
+            else:
+                print(f"        ⚠️ NO NEURONS ASSIGNED TO LETTER '{letter}'!")
+
+            self.chain_structures[letter] = letter_chains
+
+            if len(all_delays) > 0:
+                duration_span = np.max(all_delays) - np.min(all_delays)
+                print(f"      Chains: {len(letter_chains)}, Total spikes: {len(all_delays)}, "
+                      f"Duration: {duration_span:.1f}ms")
+            else:
+                print(f"      Chains: {len(letter_chains)}, Total spikes: 0, Duration: 0.0ms")
+
+        print(f"✅ Created temporal codes for {len(self.letter_temporal_codes)} letters")
+
+    def _assign_exclusive_letter_groups(self):
+        """Assign exclusive neuron groups for all 26 letters (30 neurons each, matching NEST)"""
+        print("🎯 Assigning exclusive neuron groups for all 26 letters (30 neurons each)...")
+
+        import string
+        all_letters = list(string.ascii_lowercase)
+        neurons_per_letter = 30  # Match NEST implementation exactly
+
+        self.phoneme_to_hidden_group = {}
+        neuron_start = 0
+
+        for letter in all_letters:
+            # Assign exactly 30 neurons per letter
+            letter_neurons = list(range(neuron_start, neuron_start + neurons_per_letter))
+            self.phoneme_to_hidden_group[letter] = letter_neurons
+            neuron_start += neurons_per_letter
+
+        print(f"✅ Exclusive letter assignments: {len(self.phoneme_to_hidden_group)} letters")
+        print(f"   Exactly: {neurons_per_letter} neurons per letter (matching NEST)")
+        print(f"   Total assigned: {neuron_start}/{self.config['num_representation_neurons']} neurons")
+
+    def _create_universal_synapses(self):
+        """Create universal activity-gated synapses with multiple delays for competitive STDP"""
+
+        # Multiple-delay synapse model with burst-detection STDP
+        multiple_delay_synapse_eqs = '''
+        w : 1
+        dApre/dt = -Apre/taupre : 1 (event-driven)
+        dApost/dt = -Apost/taupost : 1 (event-driven)
+        taupre : second (constant)
+        taupost : second (constant)
+        eta_eff : 1 (constant)
+        alpha_eff : 1 (constant)
+        activity_threshold : 1 (constant)
+        wmax : 1 (constant)
+        wmin : 1 (constant)
+        '''
+
+        # Create multiple synapse groups with different delays (competitive STDP)
+        # This implements the multi-delay approach from NEST
+        delays_ms = [1, 3, 5, 8, 10, 12, 15]  # Key delays for polychronous groups
+        self.forward_synapses = []
+
+        for delay_ms in delays_ms:
+            # Create separate synapse group for each delay
+            synapses = Synapses(
+                self.representation_neurons,
+                self.representation_neurons,
+                model=multiple_delay_synapse_eqs,
+                on_pre='''
+                Apre += 1
+                w = clip(w + eta_eff * Apost * int(Apost > activity_threshold), wmin, wmax)
+                I_syn_post += w * nA
+                ''',
+                on_post='''
+                Apost += 1
+                w = clip(w - alpha_eff * eta_eff * Apre * int(Apre > activity_threshold), wmin, wmax)
+                ''',
+                delay=delay_ms*ms,  # Set delay for this synapse group
+                method='euler'
+            )
+
+            # Connect all-to-all for full polychronous potential (activity now controlled by current decay)
+            #synapses.connect()  # All-to-all connectivity for each delay group
+			# All-to-all still too much. Back to percentage connection. 70% too much. 50% works.
+            synapses.connect(p=0.6)  # 50% sparse -  connectivity for each delay group
+
+            # Set competitive STDP parameters
+            synapses.taupre = self.config['taupre']
+            synapses.taupost = self.config['taupost']
+            synapses.eta_eff = self.config['eta_forward']
+            synapses.alpha_eff = self.config['alpha_forward']
+            synapses.activity_threshold = self.config['activity_threshold']
+            synapses.wmax = self.config['wmax']
+            synapses.wmin = self.config['wmin']
+            synapses.w = 0.000001  # 0.001 pA residual weights - competitive STDP selects winners
+
+            self.forward_synapses.append(synapses)
+
+        print(f"   🔗 Created {len(delays_ms)} synapse groups with delays: {delays_ms}ms")
+        total_synapses = sum(len(syn) for syn in self.forward_synapses)
+        print(f"   🔗 Total forward synapses: {total_synapses}")
+
+        # For compatibility, use the first synapse group for weight monitoring
+        self.main_forward_synapses = self.forward_synapses[0]
+
+        # Backward connections: representation → inhibitory (static weights)
+        self.backward_synapses = Synapses(
+            self.representation_neurons,
+            self.inhibitory_neurons,
+            'w : 1',
+            on_pre='I_syn_post += w * nA',
+            method='euler'
+        )
+
+        self.backward_synapses.connect(p=0.2)
+        self.backward_synapses.w = 'rand() * 0.01'  # 10 pA maximum (0.01 nA)
+
+        # Global inhibitory feedback: inhibitory → representation (subset connectivity with graded weights)
+        self.global_inhibitory_synapses = Synapses(
+            self.inhibitory_neurons,
+            self.representation_neurons,
+            'w : 1',
+            on_pre='I_syn_post -= w * nA'
+        )
+
+        # Connect subset of inhibitory neurons to subset of representation neurons with graded weights
+        self.global_inhibitory_synapses.connect(p=0.1)  # Reduced connectivity for subset pattern
+        self.global_inhibitory_synapses.w = 'rand() * 1.5 + 0.5'  # Graded weights: 0.5-2.0
+
+        # Lateral inhibition: representation → representation (Vogels-type, all-to-all)
+        self.lateral_inhibitory_synapses = Synapses(
+            self.representation_neurons,
+            self.representation_neurons,
+            'w : 1',
+            on_pre='I_syn_post -= w * nA'
+        )
+
+        # All-to-all lateral inhibition with Vogels-type weights
+        self.lateral_inhibitory_synapses.connect('i != j')  # Connect all-to-all except self-connections
+        self.lateral_inhibitory_synapses.w = 0.001  # Much weaker lateral inhibition to allow multiple letters
+
+        print(f"   🔗 {total_synapses} forward synapses (competitive multi-delay STDP)")
+        print(f"   🔗 {len(self.backward_synapses)} backward synapses (static E->I)")
+        print(f"   🔗 {len(self.global_inhibitory_synapses)} global inhibitory synapses (subset, graded)")
+        print(f"   🔗 {len(self.lateral_inhibitory_synapses)} lateral inhibitory synapses (all-to-all Vogels)")
+
+    def _setup_monitoring(self):
+        """Setup spike and weight monitoring"""
+
+        # Spike monitors
+        self.repr_spikes = SpikeMonitor(self.representation_neurons)
+        self.inhib_spikes = SpikeMonitor(self.inhibitory_neurons)
+
+        # Weight monitors (sample subset)
+        sample_indices = np.random.choice(len(self.main_forward_synapses),
+                                        min(100, len(self.main_forward_synapses)),
+                                        replace=False)
+        self.weight_monitor = StateMonitor(self.main_forward_synapses, 'w',
+                                         record=sample_indices)
+
+    def _create_network(self):
+        """Create the Brian2 network once during initialization"""
+        network_objects = [
+            self.representation_neurons, self.inhibitory_neurons,
+            self.backward_synapses,
+            self.global_inhibitory_synapses, self.lateral_inhibitory_synapses,
+            self.repr_spikes, self.inhib_spikes, self.weight_monitor
+        ]
+        # Add all forward synapse groups
+        network_objects.extend(self.forward_synapses)
+        self.network = Network(network_objects)
+        self.simulation_time = 0*ms  # Track total simulation time
+
+    def add_input_stimulus(self, pattern_neurons, rate=50*Hz, duration=100*ms, start_time=0*ms):
+        """Add input stimulus to specific neurons - creates new stimulus objects each time"""
+
+        # Remove previous stimulus objects if they exist
+        if hasattr(self, 'input_group'):
+            self.network.remove(self.input_group)
+        if hasattr(self, 'input_synapses'):
+            self.network.remove(self.input_synapses)
+
+        # Create new stimulus objects
+        self.input_group = PoissonGroup(len(pattern_neurons), rate)
+        self.input_synapses = Synapses(self.input_group,
+                                     self.representation_neurons,
+                                     on_pre='I_syn_post += 1*nA')
+
+        # Connect input to specific neurons
+        self.input_synapses.connect(i=range(len(pattern_neurons)), j=pattern_neurons)
+
+        # Time the stimulus relative to current simulation time
+        absolute_start = self.simulation_time + start_time
+        absolute_end = absolute_start + duration
+        self.input_group.active = f'int(t >= {absolute_start}) * int(t < {absolute_end})'
+
+        # Add to network
+        self.network.add(self.input_group)
+        self.network.add(self.input_synapses)
+
+        print(f"   ⚡ Added input stimulus to {len(pattern_neurons)} neurons")
+        print(f"   ⚡ Rate: {rate}, Duration: {duration}, Start: {absolute_start}")
+        return self.input_group
+
+    def add_temporal_stimulus(self, temporal_pattern, start_time=0*ms):
+        """Add temporal stimulus with precise spike timing"""
+
+        # Remove previous stimulus objects if they exist
+        if hasattr(self, 'input_group'):
+            self.network.remove(self.input_group)
+        if hasattr(self, 'input_synapses'):
+            self.network.remove(self.input_synapses)
+
+        # Extract neurons and timing from temporal pattern
+        spike_neurons = np.array(temporal_pattern['neurons'])
+        spike_times = np.array(temporal_pattern['delays']) * ms
+
+        # Adjust timing relative to current simulation time
+        absolute_start = self.simulation_time + start_time
+        absolute_spike_times = spike_times + absolute_start
+
+        print(f"   🔗 Creating temporal stimulus: {len(spike_neurons)} spikes")
+        print(f"   ⏰ Timing: {np.min(spike_times)} to {np.max(spike_times)}")
+        print(f"   🕐 Absolute timing: {absolute_start} to {absolute_start + np.max(spike_times)}")
+
+        # Create SpikeGeneratorGroup with precise timing
+        spike_indices = np.arange(len(spike_neurons))  # One spike per generator
+        spike_times_array = absolute_spike_times
+
+        self.input_group = SpikeGeneratorGroup(
+            len(spike_neurons),
+            spike_indices,
+            spike_times_array
+        )
+
+        # Create synapses from spike generators to representation neurons
+        self.input_synapses = Synapses(
+            self.input_group,
+            self.representation_neurons,
+            #on_pre='I_syn_post += 0.225*nA'  # 400 pA input current to drive targeted neurons
+            on_pre='I_syn_post += 1.5*nA'  # now lack of current decay is fixed, need more current to fire
+        )
+
+        # Connect each spike generator to its corresponding representation neuron
+        self.input_synapses.connect(i=spike_indices, j=spike_neurons)
+
+        # Add to network
+        self.network.add(self.input_group)
+        self.network.add(self.input_synapses)
+
+        print(f"   ⚡ Added temporal stimulus: {len(spike_neurons)} precisely timed spikes")
+        return self.input_group
+
+    def generate_word_pattern(self, word):
+        """Generate temporal pattern for a word using Johnson & Venayagamoorthy encoding"""
+        # Extract unique letters from word
+        unique_letters = sorted(set(word.lower()))
+
+        # Collect temporal patterns for all letters in the word
+        word_temporal_pattern = {
+            'neurons': [],
+            'delays': [],
+            'letter_positions': []
+        }
+
+        letter_duration = 10.0  # ms per letter (8ms pattern + 2ms gap)
+
+        for position, letter in enumerate(word.lower()):
+            if letter not in self.letter_temporal_codes:
+                print(f"   ⚠️ No temporal code for letter '{letter}', skipping")
+                continue
+
+            letter_code = self.letter_temporal_codes[letter]
+
+            # Add time offset for letter position in word
+            time_offset = position * letter_duration
+
+            # Add neurons and delays for this letter
+            word_temporal_pattern['neurons'].extend(letter_code['neurons'])
+            adjusted_delays = letter_code['delays'] + time_offset
+            word_temporal_pattern['delays'].extend(adjusted_delays)
+            word_temporal_pattern['letter_positions'].extend([position] * len(letter_code['neurons']))
+
+        print(f"   📝 Word '{word}': {len(unique_letters)} letters, {len(word_temporal_pattern['neurons'])} total spikes")
+        print(f"      Duration: {len(word) * letter_duration}ms")
+
+        return word_temporal_pattern
+
+    def run_simulation(self, duration=None, word=None):
+        """Run the Brian2 simulation - reuses existing network"""
+
+        if duration is None:
+            duration = self.config['simulation_time']*ms
+        elif isinstance(duration, (int, float)):
+            duration = duration*ms
+
+        print(f"🚀 Running clean Brian2 simulation for {duration}...")
+        print(f"   🕐 Current simulation time: {self.simulation_time}")
+
+        # Add word stimulus if provided
+        if word:
+            temporal_pattern = self.generate_word_pattern(word)
+            self.add_temporal_stimulus(temporal_pattern, start_time=0*ms)
+
+        # Run the existing network for the specified duration
+        self.network.run(duration)
+
+        # Add inter-trial interval (100ms settling time)
+        inter_trial_interval = 100*ms
+        self.network.run(inter_trial_interval)
+
+        # Update total simulation time
+        self.simulation_time += duration + inter_trial_interval
+
+        print("✅ Simulation completed!")
+        print(f"   🕐 Total simulation time: {self.simulation_time}")
+
+        # Analyze results (get spikes from the entire simulation)
+        total_repr_spikes = len(self.repr_spikes.t)
+        total_inhib_spikes = len(self.inhib_spikes.t)
+
+        print(f"📊 Results: {total_repr_spikes} repr spikes, {total_inhib_spikes} inhib spikes")
+
+        return {
+            'repr_spikes': self.repr_spikes,
+            'inhib_spikes': self.inhib_spikes,
+            'weights': self.weight_monitor,
+            'forward_synapses': self.main_forward_synapses,
+            'lateral_synapses': self.lateral_inhibitory_synapses,
+            'duration': duration,
+            'word': word,
+            'total_spikes': total_repr_spikes + total_inhib_spikes,
+            'simulation_time': self.simulation_time
+        }
+
+    def get_network_statistics(self):
+        """Get comprehensive network statistics"""
+        if not hasattr(self, 'repr_spikes'):
+            return {}
+
+        total_repr_spikes = len(self.repr_spikes.t)
+        total_inhib_spikes = len(self.inhib_spikes.t)
+        duration_s = float(self.config['simulation_time']) / 1000
+
+        stats = {
+            'representation_spikes': total_repr_spikes,
+            'inhibitory_spikes': total_inhib_spikes,
+            'total_spikes': total_repr_spikes + total_inhib_spikes,
+            'representation_rate': total_repr_spikes / duration_s / self.config['num_representation_neurons'],
+            'inhibitory_rate': total_inhib_spikes / duration_s / self.config['num_inhibitory_neurons'],
+            'network_active': total_repr_spikes > 0
+        }
+
+        # Weight statistics
+        if hasattr(self, 'weight_monitor') and self.weight_monitor.w.shape[1] > 0:
+            final_weights = self.weight_monitor.w[:, -1]
+            stats['weight_stats'] = {
+                'mean': np.mean(final_weights),
+                'std': np.std(final_weights),
+                'min': np.min(final_weights),
+                'max': np.max(final_weights)
+            }
+
+        return stats
+
+    def reset_network(self):
+        """Reset network state"""
+        print("🔄 Resetting clean Brian2 network...")
+        b2.start_scope()  # Reset Brian2 state
+        self._create_neurons()
+        self._create_universal_synapses()
+        self._setup_monitoring()
+        print("✅ Network reset complete")
