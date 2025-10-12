@@ -25,11 +25,11 @@ class HRRNetwork:
             # Universal synapse parameters
             'taupre': 20*ms,
             'taupost': 20*ms,
-            'eta_forward': 0.01,    # Learning rate for competitive STDP (enabled)
+            'eta_forward': 0.001,   # Learning rate for competitive STDP - 10x slower for gradual reinforcement
             'eta_backward': 0.01,   # Learning rate for E->I connections (now static)
-            'alpha_forward': 1.0,   # Balance for STDP-like
+            'alpha_forward': 0.85,  # Slight depression bias to prevent weight explosion
             'alpha_backward': 2.0,  # Balance for E->I connections (now static)
-            'activity_threshold': 0.1,
+            'activity_threshold': 0.5,  # Higher threshold requires bursts for potentiation
             'wmax': 20.0,
             'wmin': 0.0,
         }
@@ -241,6 +241,7 @@ class HRRNetwork:
         activity_threshold : 1 (constant)
         wmax : 1 (constant)
         wmin : 1 (constant)
+		target_weight_sum : 1 (constant)  # e.g., 5.0 (total w per post neuron), Grok, cap to prevent runaway
         '''
 
         # Create multiple synapse groups with different delays (competitive STDP)
@@ -270,7 +271,8 @@ class HRRNetwork:
             # Connect all-to-all for full polychronous potential (activity now controlled by current decay)
             #synapses.connect()  # All-to-all connectivity for each delay group
 			# All-to-all still too much. Back to percentage connection. 70% too much. 50% works.
-            synapses.connect(p=0.6)  # 50% sparse -  connectivity for each delay group
+            #synapses.connect(p=0.6)  # 50% sparse -  connectivity for each delay group
+            synapses.connect(p=0.001)  # Sparse connectivity: 0.1% per delay group for total ~0.7% across 7 groups
 
             # Set competitive STDP parameters
             synapses.taupre = self.config['taupre']
@@ -280,7 +282,8 @@ class HRRNetwork:
             synapses.activity_threshold = self.config['activity_threshold']
             synapses.wmax = self.config['wmax']
             synapses.wmin = self.config['wmin']
-            synapses.w = 0.000001  # 0.001 pA residual weights - competitive STDP selects winners
+            synapses.target_weight_sum = 5.0  # Target total incoming weight per postsynaptic neuron
+            synapses.w = 1e-4  # Low baseline prevents early propagation - uniform initial weights
 
             self.forward_synapses.append(synapses)
 
@@ -313,7 +316,7 @@ class HRRNetwork:
 
         # Connect subset of inhibitory neurons to subset of representation neurons with graded weights
         self.global_inhibitory_synapses.connect(p=0.1)  # Reduced connectivity for subset pattern
-        self.global_inhibitory_synapses.w = 'rand() * 1.5 + 0.5'  # Graded weights: 0.5-2.0
+        self.global_inhibitory_synapses.w = 'rand() * 2.0 + 1.0'  # Enhanced inhibition: 1-3 nA for better exc-inh balance
 
         # Lateral inhibition: representation → representation (Vogels-type, all-to-all)
         self.lateral_inhibitory_synapses = Synapses(
@@ -325,7 +328,7 @@ class HRRNetwork:
 
         # All-to-all lateral inhibition with Vogels-type weights
         self.lateral_inhibitory_synapses.connect('i != j')  # Connect all-to-all except self-connections
-        self.lateral_inhibitory_synapses.w = 0.001  # Much weaker lateral inhibition to allow multiple letters
+        self.lateral_inhibitory_synapses.w = 0.003  # Enhanced lateral inhibition (3x) for desynchronization
 
         print(f"   🔗 {total_synapses} forward synapses (competitive multi-delay STDP)")
         print(f"   🔗 {len(self.backward_synapses)} backward synapses (static E->I)")
