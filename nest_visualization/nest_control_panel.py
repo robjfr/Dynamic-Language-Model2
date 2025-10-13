@@ -38,6 +38,8 @@ class NestStyleControlPanel:
         self.gui.show_synapses = self.show_synapses
         self.gui.synapse_threshold = self.synapse_threshold
         self.gui.auto_follow_latest = self.auto_follow_latest
+        self.gui.show_inhibitory_holes = self.show_inhibitory_holes
+        self.gui.inhibitory_hole_threshold = self.inhibitory_hole_threshold
 
         print("✅ NEST-style control panel created")
 
@@ -163,12 +165,34 @@ class NestStyleControlPanel:
         self.auto_follow_checkbox = CheckButtons(ax_auto_follow, ['Auto Follow Latest'], [True])
         self.auto_follow_checkbox.on_clicked(self._on_auto_follow_toggle)
 
+        # Inhibitory holes display controls
+        self._setup_inhibitory_holes_controls()
+
         # Initialize synapse display state
         self.show_synapses = False
         self.synapse_threshold = 1.0  # pA
         self.auto_follow_latest = True
+        self.show_inhibitory_holes = False
+        self.inhibitory_hole_threshold = 0.003  # Default threshold
 
         print("✅ Synapse display controls setup")
+
+    def _setup_inhibitory_holes_controls(self):
+        """Setup inhibitory holes display controls"""
+        # Show inhibitory holes checkbox
+        ax_inhib_holes_check = plt.axes([0.1, 0.14, 0.8, 0.04], figure=self.control_fig)
+        self.inhibitory_holes_checkbox = CheckButtons(ax_inhib_holes_check, ['Show Inhibitory Holes'], [False])
+        self.inhibitory_holes_checkbox.on_clicked(self._on_inhibitory_holes_display_toggle)
+
+        # Inhibitory holes threshold slider
+        ax_inhib_holes_thresh = plt.axes([0.1, 0.08, 0.8, 0.03], figure=self.control_fig)
+        self.sliders['inhibitory_hole_threshold'] = Slider(
+            ax_inhib_holes_thresh, 'Inhib Hole Thresh', 0.001, 0.01,
+            valinit=0.003, valfmt='%.3f'
+        )
+        self.sliders['inhibitory_hole_threshold'].on_changed(self._on_inhibitory_hole_threshold_changed)
+
+        print("✅ Inhibitory holes display controls setup")
 
     def _get_current_network_values(self):
         """Get current values from the network for slider initialization"""
@@ -386,9 +410,19 @@ class NestStyleControlPanel:
         self.gui.show_synapses = self.show_synapses
         self.gui.synapse_threshold = self.synapse_threshold
 
-        # Refresh display
+        # Refresh display immediately - need to redraw the full raster plot, not just the view
         if hasattr(self.gui, 'current_spike_data') and self.gui.current_spike_data:
-            self.gui._update_raster_view()
+            # Convert current spike data to the format expected by _update_raster_plot
+            nest_data = {
+                'spike_times': self.gui.current_spike_data['spike_times'],
+                'neuron_ids': self.gui.current_spike_data['neuron_ids']
+            }
+            self.gui._update_raster_plot(nest_data)
+            print("🔧 Refreshed raster plot with synapses")
+        # Also refresh if we have any previous results stored
+        elif hasattr(self, 'current_results') and self.current_results:
+            self.gui.update_display(self.current_results)
+            print("🔧 Refreshed with stored results")
 
     def _on_synapse_threshold_changed(self, val):
         """Handle synapse threshold slider change"""
@@ -401,7 +435,13 @@ class NestStyleControlPanel:
 
         # Refresh display if synapses are shown
         if self.show_synapses and hasattr(self.gui, 'current_spike_data') and self.gui.current_spike_data:
-            self.gui._update_raster_view()
+            # Convert current spike data to the format expected by _update_raster_plot
+            nest_data = {
+                'spike_times': self.gui.current_spike_data['spike_times'],
+                'neuron_ids': self.gui.current_spike_data['neuron_ids']
+            }
+            self.gui._update_raster_plot(nest_data)
+            print("🔧 Refreshed raster plot with updated threshold")
 
     def _on_auto_follow_toggle(self, label):
         """Handle auto-follow latest spikes toggle"""
@@ -411,6 +451,45 @@ class NestStyleControlPanel:
 
         # Update GUI setting
         self.gui.auto_follow_latest = self.auto_follow_latest
+
+    def _on_inhibitory_holes_display_toggle(self, label):
+        """Handle inhibitory holes display checkbox toggle"""
+        self.show_inhibitory_holes = not self.show_inhibitory_holes
+        print(f"🔧 Inhibitory holes display: {'ON' if self.show_inhibitory_holes else 'OFF'}")
+        self._update_status(f"Inhib holes: {'ON' if self.show_inhibitory_holes else 'OFF'}")
+
+        # Update GUI with current settings
+        self.gui.show_inhibitory_holes = self.show_inhibitory_holes
+        self.gui.inhibitory_hole_threshold = self.inhibitory_hole_threshold
+
+        # Refresh display
+        if hasattr(self.gui, 'current_spike_data') and self.gui.current_spike_data:
+            # Convert current spike data to the format expected by _update_raster_plot
+            nest_data = {
+                'spike_times': self.gui.current_spike_data['spike_times'],
+                'neuron_ids': self.gui.current_spike_data['neuron_ids']
+            }
+            self.gui._update_raster_plot(nest_data)
+            print("🔧 Refreshed raster plot with inhibitory holes")
+
+    def _on_inhibitory_hole_threshold_changed(self, val):
+        """Handle inhibitory hole threshold slider change"""
+        self.inhibitory_hole_threshold = val
+        print(f"🔧 Inhibitory hole threshold: {val:.3f}")
+        self._update_status(f"Inhib thresh: {val:.3f}")
+
+        # Update GUI threshold
+        self.gui.inhibitory_hole_threshold = val
+
+        # Refresh display if inhibitory holes are shown
+        if self.show_inhibitory_holes and hasattr(self.gui, 'current_spike_data') and self.gui.current_spike_data:
+            # Convert current spike data to the format expected by _update_raster_plot
+            nest_data = {
+                'spike_times': self.gui.current_spike_data['spike_times'],
+                'neuron_ids': self.gui.current_spike_data['neuron_ids']
+            }
+            self.gui._update_raster_plot(nest_data)
+            print("🔧 Refreshed raster plot with updated inhibitory hole threshold")
 
     def _apply_all_parameters(self):
         """Apply all current slider values to the network"""

@@ -36,6 +36,9 @@ class NestStyleGUI:
         # Synapse display state (set by control panel)
         self.show_synapses = False
         self.synapse_threshold = 1.0  # pA
+        self.show_inhibitory_holes = False
+        self.inhibitory_hole_threshold = 0.003  # Threshold for weak lateral inhibition (holes)
+        self.inhibitory_time_window = 50.0  # ms window for temporal analysis
         self.auto_follow_latest = True
 
         # Setup the visualization
@@ -333,6 +336,126 @@ class NestStyleGUI:
             import traceback
             traceback.print_exc()
 
+    def _draw_inhibitory_holes(self, ax, spike_times, neuron_ids, neuron_to_y):
+        """Draw lateral inhibitory synapses that are weaker than threshold (holes in lateral inhibition)
+        Adapted from NEST code to Brian2 network
+        """
+        print(f"🔍 _draw_inhibitory_holes called: threshold={self.inhibitory_hole_threshold:.3f}")
+
+        try:
+            # Get current data adapter reference
+            if not hasattr(self, '_data_adapter_ref'):
+                print("⚠️ No data adapter reference for inhibitory holes")
+                return
+
+            network = self._data_adapter_ref.network
+            if not network:
+                print("⚠️ No network in data adapter for inhibitory holes")
+                return
+
+            if not hasattr(network, 'lateral_inhibitory_synapses'):
+                print("⚠️ No lateral_inhibitory_synapses in network")
+                return
+
+            # Get lateral inhibitory connections and weights
+            synapses = network.lateral_inhibitory_synapses
+            pre_neurons = synapses.i[:]
+            post_neurons = synapses.j[:]
+            weights = synapses.w[:]  # Already in correct units
+
+            print(f"🔍 Total lateral inhibitory synapses: {len(pre_neurons)}")
+            print(f"🔍 Lateral weight range: {np.min(weights):.6f} - {np.max(weights):.6f}")
+
+            # Find weak lateral connections (above threshold = weaker inhibition = "holes")
+            weak_mask = weights > self.inhibitory_hole_threshold
+            weak_pre = pre_neurons[weak_mask]
+            weak_post = post_neurons[weak_mask]
+            weak_weights = weights[weak_mask]
+
+            print(f"🔍 Found {len(weak_pre)} weak lateral connections (holes) above {self.inhibitory_hole_threshold:.3f}")
+
+            if len(weak_pre) == 0:
+                print("🔍 No weak lateral connections to display")
+                return
+
+            # Get current time window
+            current_view_start = ax.get_xlim()[0]
+            current_view_end = ax.get_xlim()[1]
+
+            # Find neurons that spiked in current window
+            window_mask = (spike_times >= current_view_start) & (spike_times <= current_view_end)
+            spiking_neurons = set(neuron_ids[window_mask])
+
+            # Only consider representation neurons (0-779) for lateral connections
+            repr_spiking = {n for n in spiking_neurons if n < 780}
+
+            print(f"🔍 Representation neurons spiking in window: {len(repr_spiking)}")
+
+            if len(repr_spiking) == 0:
+                print("🔍 No representation neurons spiking in window")
+                return
+
+            # Create mapping of weak lateral connections between spiking neurons
+            weak_connections = {}
+            for pre, post, weight in zip(weak_pre, weak_post, weak_weights):
+                if pre in repr_spiking and post in repr_spiking and pre != post:
+                    if pre not in weak_connections:
+                        weak_connections[pre] = []
+                    weak_connections[pre].append((post, weight))
+
+            print(f"🔍 Weak connections between spiking neurons: {sum(len(v) for v in weak_connections.values())}")
+
+            # Draw weak lateral connections in red to highlight "holes" in inhibition
+            drawn_count = 0
+            for pre_neuron, connections in weak_connections.items():
+                if pre_neuron not in neuron_to_y:
+                    continue
+
+                # Find spike times for pre neuron
+                pre_spikes_mask = (neuron_ids == pre_neuron) & window_mask
+                pre_spike_times = spike_times[pre_spikes_mask]
+
+                if len(pre_spike_times) == 0:
+                    continue
+
+                pre_time = pre_spike_times[0]  # Use first spike
+                pre_y = neuron_to_y[pre_neuron]
+
+                # Limit connections per neuron to avoid clutter
+                for post_neuron, weight in connections[:3]:  # Max 3 connections per neuron
+                    if post_neuron not in neuron_to_y:
+                        continue
+
+                    # Find spike times for post neuron
+                    post_spikes_mask = (neuron_ids == post_neuron) & window_mask
+                    post_spike_times = spike_times[post_spikes_mask]
+
+                    if len(post_spike_times) == 0:
+                        continue
+
+                    post_time = post_spike_times[0]  # Use first spike
+                    post_y = neuron_to_y[post_neuron]
+
+                    # Check if spikes are within temporal window for interaction
+                    time_diff = abs(post_time - pre_time)
+                    if time_diff <= self.inhibitory_time_window:
+                        # Draw weak inhibitory connection in red (indicating "hole" in inhibition)
+                        alpha = min(0.7, max(0.2, weight / (self.inhibitory_hole_threshold * 3)))
+                        linewidth = 1.0
+
+                        ax.plot([pre_time, post_time], [pre_y, post_y],
+                               color='red', alpha=alpha, linewidth=linewidth,
+                               linestyle='--',  # Dashed to distinguish from excitatory
+                               zorder=2)  # Above regular synapses
+                        drawn_count += 1
+
+            print(f"🔗 Drew {drawn_count} weak lateral inhibitory connections (holes)")
+
+        except Exception as e:
+            print(f"⚠️ Error drawing inhibitory holes: {e}")
+            import traceback
+            traceback.print_exc()
+
     def set_data_adapter_ref(self, data_adapter):
         """Set reference to data adapter for synapse access"""
         self._data_adapter_ref = data_adapter
@@ -528,6 +651,10 @@ class NestStyleGUI:
         # Draw synapses between spiking neurons if enabled (AFTER axis limits are set)
         if self.show_synapses and len(spike_times) > 0:
             self._draw_synapses(ax, spike_times, neuron_ids, neuron_to_y)
+
+        # Draw inhibitory holes (weak lateral inhibitory connections) if enabled
+        if self.show_inhibitory_holes and len(spike_times) > 0:
+            self._draw_inhibitory_holes(ax, spike_times, neuron_ids, neuron_to_y)
         ax.set_xlabel('Time (ms)')
         ax.set_ylabel('Neuron Index (0-779: Letters, 780+: Inhibitory)')
 
@@ -539,6 +666,9 @@ class NestStyleGUI:
         if self.show_synapses:
             legend_elements.append(plt.Line2D([0], [0], color='gray', alpha=0.3,
                                             label=f'Synapses >{self.synapse_threshold:.1f}pA'))
+        if self.show_inhibitory_holes:
+            legend_elements.append(plt.Line2D([0], [0], color='red', alpha=0.5, linestyle='--',
+                                            label=f'Inhibitory holes >{self.inhibitory_hole_threshold:.3f}'))
         if legend_elements:
             ax.legend(handles=legend_elements, loc='upper right')
 
