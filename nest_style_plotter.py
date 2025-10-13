@@ -70,11 +70,22 @@ class NestStylePlotter:
             view_end = latest_time + 50  # 50ms padding
             self.raster_ax.set_xlim(view_start, view_end)
             self.raster_ax.set_title(f'Spike Raster (Letter-coded) - Latest: {latest_time:.0f}ms')
+
+            # Set y-axis to show only active neurons with padding
+            active_neurons = np.unique(neuron_ids)
+            if len(active_neurons) > 0:
+                min_neuron = np.min(active_neurons)
+                max_neuron = np.max(active_neurons)
+                y_padding = max(10, (max_neuron - min_neuron) * 0.1)  # 10% padding or minimum 10 neurons
+                self.raster_ax.set_ylim(min_neuron - y_padding, max_neuron + y_padding)
+                print(f"🔍 Y-axis range: {min_neuron - y_padding:.0f} - {max_neuron + y_padding:.0f} (active: {min_neuron}-{max_neuron})")
+            else:
+                self.raster_ax.set_ylim(0, 50)  # Default small range if no active neurons
         else:
             self.raster_ax.set_xlim(0, 300)
+            self.raster_ax.set_ylim(0, 50)  # Smaller default range when no spikes
             self.raster_ax.set_title('Spike Raster (Letter-coded)')
 
-        self.raster_ax.set_ylim(0, 780)
         self.raster_ax.set_xlabel('Time (ms)')
         self.raster_ax.set_ylabel('Neuron Index')
 

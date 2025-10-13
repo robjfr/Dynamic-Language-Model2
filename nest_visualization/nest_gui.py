@@ -408,7 +408,7 @@ class NestStyleGUI:
             ax.text(0.5, 0.5, "No spikes detected",
                    ha='center', va='center', transform=ax.transAxes)
             ax.set_xlim(0, 300)
-            ax.set_ylim(0, 780)
+            ax.set_ylim(0, 50)  # Smaller default range when no spikes
             return
 
         # Update total time span for navigation
@@ -420,27 +420,50 @@ class NestStyleGUI:
                 self.navigation_widgets['time_slider'].valmax = max_start
                 self.navigation_widgets['time_slider'].ax.set_xlim(0, max_start)
 
-        # Plot each spike as letter symbol with color coding (NEST approach)
+        # Create compact mapping: group active neurons by letter, remove gaps
         letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
         colors = plt.cm.tab20(np.linspace(0, 1, 26))
         neurons_per_letter = 30
 
+        # Group active neurons by letter
+        active_letters = {}
+        for neuron_id in np.unique(neuron_ids):
+            if neuron_id < 780:  # Representation neurons only
+                letter_index = neuron_id // neurons_per_letter
+                if letter_index < 26:
+                    letter = letters[letter_index]
+                    if letter not in active_letters:
+                        active_letters[letter] = []
+                    active_letters[letter].append(neuron_id)
+
+        # Create compact y-mapping: assign consecutive y-positions to active neurons
+        neuron_to_y = {}
+        y_position = 0
+        letter_positions = {}  # Track where each letter group starts for labels
+
+        for letter in sorted(active_letters.keys()):
+            letter_positions[letter] = y_position + len(active_letters[letter]) / 2
+            for neuron_id in sorted(active_letters[letter]):
+                neuron_to_y[neuron_id] = y_position
+                y_position += 1
+
+        print(f"🔍 COMPACT MAPPING: {len(active_letters)} active letters, {len(neuron_to_y)} neurons mapped to {y_position} positions")
+
+        # Plot spikes using compact y-positions
         plot_count = 0
         for time, neuron_id in zip(spike_times, neuron_ids):
-            if neuron_id < 780:  # Representation neurons (0-779)
-                # Determine letter from neuron ID
+            if neuron_id in neuron_to_y:  # Only plot mapped neurons
+                y_pos = neuron_to_y[neuron_id]
                 letter_index = neuron_id // neurons_per_letter
-                if letter_index < 26:  # Valid letter
-                    letter = letters[letter_index]
-                    color = colors[letter_index]
+                letter = letters[letter_index]
+                color = colors[letter_index]
 
-                    # Plot letter symbol at spike time and neuron position
-                    ax.text(time, neuron_id, letter,
-                           ha='center', va='center',
-                           fontsize=8, color=color)
-                    plot_count += 1
-            else:  # Inhibitory neurons (780+)
-                # Plot inhibitory neuron spikes as red dots
+                # Plot letter symbol at compact y-position
+                ax.text(time, y_pos, letter,
+                       ha='center', va='center',
+                       fontsize=8, color=color)
+                plot_count += 1
+            elif neuron_id >= 780:  # Inhibitory neurons (keep original approach)
                 ax.plot(time, neuron_id, 'r.', markersize=4)
                 plot_count += 1
 
@@ -476,7 +499,27 @@ class NestStyleGUI:
             ax.set_xlim(0, 300)
             ax.set_title('Spike Raster (Letter-coded)')
 
-        ax.set_ylim(0, 830)  # Show inhibitory neurons (780-829)
+        # Set compact y-axis based on mapped positions
+        if len(spike_times) > 0 and len(neuron_to_y) > 0:
+            max_y_pos = max(neuron_to_y.values())
+            y_padding = max(1, max_y_pos * 0.05)  # 5% padding or minimum 1
+
+            ax.set_ylim(-y_padding, max_y_pos + y_padding)
+
+            # Create custom y-axis labels showing letter groups
+            if letter_positions:
+                y_ticks = list(letter_positions.values())
+                y_labels = list(letter_positions.keys())
+                ax.set_yticks(y_ticks)
+                ax.set_yticklabels(y_labels)
+                ax.set_ylabel('Letters (Compact View)')
+
+            print(f"🔍 COMPACT Y-AXIS: Range 0 - {max_y_pos}, {len(active_letters)} letter groups")
+            print(f"    Letter positions: {letter_positions}")
+        else:
+            ax.set_ylim(0, 1)  # Default small range when no spikes
+            ax.set_ylabel('Neuron Index')
+            print("🔍 No spikes - using default y-axis range 0-1")
 
         # Draw synapses between spiking neurons if enabled (AFTER axis limits are set)
         if self.show_synapses and len(spike_times) > 0:
