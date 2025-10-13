@@ -336,12 +336,12 @@ class HRRNetwork:
             model=vogels_eqs,
             on_pre='''
             Apre += 1
-            w = clip(w + eta * (Apost - alpha * rho * taupre), 0, inf)
+            w = clip(w - eta * alpha * Apost, 0, inf)
             I_syn_post -= w * nA
             ''',
             on_post='''
             Apost += 1
-            w = clip(w + eta * Apre - eta * alpha * rho * taupost, 0, inf)
+            w = clip(w - eta * alpha * Apre, 0, inf)
             '''
         )
 

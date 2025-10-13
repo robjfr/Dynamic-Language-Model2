@@ -366,13 +366,13 @@ class NestStyleGUI:
             print(f"🔍 Total lateral inhibitory synapses: {len(pre_neurons)}")
             print(f"🔍 Lateral weight range: {np.min(weights):.6f} - {np.max(weights):.6f}")
 
-            # Find weak lateral connections (above threshold = weaker inhibition = "holes")
-            weak_mask = weights > self.inhibitory_hole_threshold
+            # Find weak lateral connections (below threshold = weaker inhibition = "holes")
+            weak_mask = weights < self.inhibitory_hole_threshold
             weak_pre = pre_neurons[weak_mask]
             weak_post = post_neurons[weak_mask]
             weak_weights = weights[weak_mask]
 
-            print(f"🔍 Found {len(weak_pre)} weak lateral connections (holes) above {self.inhibitory_hole_threshold:.3f}")
+            print(f"🔍 Found {len(weak_pre)} weak lateral connections (holes) below {self.inhibitory_hole_threshold:.3f}")
 
             if len(weak_pre) == 0:
                 print("🔍 No weak lateral connections to display")
@@ -668,7 +668,7 @@ class NestStyleGUI:
                                             label=f'Synapses >{self.synapse_threshold:.1f}pA'))
         if self.show_inhibitory_holes:
             legend_elements.append(plt.Line2D([0], [0], color='red', alpha=0.5, linestyle='--',
-                                            label=f'Inhibitory holes >{self.inhibitory_hole_threshold:.3f}'))
+                                            label=f'Inhibitory holes <{self.inhibitory_hole_threshold:.4f}'))
         if legend_elements:
             ax.legend(handles=legend_elements, loc='upper right')
 
@@ -729,6 +729,327 @@ class NestStyleGUI:
         ax.set_ylim(0, 1)
         ax.axis('off')
         ax.set_title('Statistics')
+
+    def show_letter_pair_analysis(self):
+        """Create a separate window showing letter pair weight analysis"""
+        try:
+            print("📊 Creating Letter Pair Weight Analysis window...")
+
+            # Create new figure for letter pair analysis
+            fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(14, 10))
+            fig.suptitle('Letter Pair Weight Analysis - Brian2', fontsize=16, fontweight='bold')
+
+            # Get network reference
+            if not hasattr(self, '_data_adapter_ref') or not self._data_adapter_ref.network:
+                ax1.text(0.5, 0.5, "No network data available", ha='center', va='center', transform=ax1.transAxes)
+                plt.tight_layout()
+                plt.show(block=False)
+                return
+
+            network = self._data_adapter_ref.network
+
+            # Analyze excitatory weights
+            self._analyze_excitatory_weights(ax1, network)
+
+            # Analyze largest 15 and smallest 15 lateral inhibitory weights
+            self._analyze_extreme_lateral_weights(ax2, network)
+
+            # Create heat maps for all letter relations
+            self._create_weight_matrices(ax3, ax4, network)
+
+            plt.tight_layout()
+            plt.show(block=False)
+
+            print("✅ Letter pair weight analysis displayed in separate window")
+
+        except Exception as e:
+            print(f"❌ Error creating letter pair analysis: {e}")
+            import traceback
+            traceback.print_exc()
+
+    def _analyze_excitatory_weights(self, ax, network):
+        """Analyze excitatory (forward) weight distributions by letter pairs"""
+        try:
+            if not hasattr(network, 'main_forward_synapses'):
+                ax.text(0.5, 0.5, "No forward synapses available", ha='center', va='center', transform=ax.transAxes)
+                return
+
+            # Get synaptic connections and weights
+            synapses = network.main_forward_synapses
+            pre_neurons = synapses.i[:]
+            post_neurons = synapses.j[:]
+            weights = synapses.w[:] * 1000.0  # Convert to pA
+
+            print(f"📊 Analyzing {len(weights)} excitatory synapses")
+            print(f"📊 Weight range: {np.min(weights):.3f} - {np.max(weights):.3f} pA")
+
+            # Group weights by letter pairs
+            letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+            neurons_per_letter = 30
+            pair_weights = {}
+
+            for pre, post, weight in zip(pre_neurons, post_neurons, weights):
+                if pre < 780 and post < 780:  # Only representation neurons
+                    pre_letter = letters[pre // neurons_per_letter] if pre // neurons_per_letter < 26 else '?'
+                    post_letter = letters[post // neurons_per_letter] if post // neurons_per_letter < 26 else '?'
+
+                    if pre_letter != '?' and post_letter != '?':
+                        pair_key = f"{pre_letter}→{post_letter}"
+                        if pair_key not in pair_weights:
+                            pair_weights[pair_key] = []
+                        pair_weights[pair_key].append(weight)
+
+            # Filter pairs with sufficient connections and meaningful weights
+            filtered_pairs = []
+            for pair, weights_list in pair_weights.items():
+                if len(weights_list) >= 5:  # At least 5 connections
+                    avg_weight = np.mean(weights_list)
+                    if avg_weight > 0.005:  # Meaningful weight threshold
+                        filtered_pairs.append((pair, weights_list, avg_weight))
+
+            print(f"📊 Found {len(filtered_pairs)} letter pairs with sufficient connections")
+
+            if len(filtered_pairs) == 0:
+                ax.text(0.5, 0.5, "No significant letter pairs found", ha='center', va='center', transform=ax.transAxes)
+                ax.set_title("Excitatory Weight Distribution")
+                return
+
+            # Sort by average weight and take top pairs for visualization
+            filtered_pairs.sort(key=lambda x: x[2], reverse=True)
+            top_pairs = filtered_pairs[:20]  # Show top 20 pairs
+
+            # Create bar plot
+            pair_names = [pair[0] for pair in top_pairs]
+            avg_weights = [pair[2] for pair in top_pairs]
+            std_weights = [np.std(pair[1]) for pair in top_pairs]
+
+            x_pos = np.arange(len(pair_names))
+            bars = ax.bar(x_pos, avg_weights, yerr=std_weights, capsize=3, alpha=0.7, color='blue')
+
+            ax.set_title(f"Excitatory Weights: Top {len(top_pairs)} Letter Pairs")
+            ax.set_xlabel("Letter Pairs")
+            ax.set_ylabel("Average Weight (pA)")
+            ax.set_xticks(x_pos)
+            ax.set_xticklabels(pair_names, rotation=45, ha='right')
+
+            # Add value labels on bars
+            for i, (bar, weight) in enumerate(zip(bars, avg_weights)):
+                ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + std_weights[i],
+                       f'{weight:.2f}', ha='center', va='bottom', fontsize=8)
+
+            ax.grid(True, alpha=0.3)
+
+        except Exception as e:
+            print(f"❌ Error analyzing excitatory weights: {e}")
+            ax.text(0.5, 0.5, f"Error: {str(e)}", ha='center', va='center', transform=ax.transAxes)
+
+    def _analyze_extreme_lateral_weights(self, ax, network):
+        """Analyze largest 15 and smallest 15 lateral inhibitory weights by letter pairs"""
+        try:
+            if not hasattr(network, 'lateral_inhibitory_synapses'):
+                ax.text(0.5, 0.5, "No lateral inhibitory synapses available", ha='center', va='center', transform=ax.transAxes)
+                return
+
+            # Get lateral inhibitory connections and weights
+            synapses = network.lateral_inhibitory_synapses
+            pre_neurons = synapses.i[:]
+            post_neurons = synapses.j[:]
+            weights = synapses.w[:]
+
+            print(f"📊 Analyzing {len(weights)} lateral inhibitory synapses")
+            print(f"📊 Lateral weight range: {np.min(weights):.6f} - {np.max(weights):.6f}")
+
+            # Group weights by letter pairs
+            letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+            neurons_per_letter = 30
+            pair_weights = {}
+
+            for pre, post, weight in zip(pre_neurons, post_neurons, weights):
+                if pre < 780 and post < 780:  # Only representation neurons
+                    pre_letter = letters[pre // neurons_per_letter] if pre // neurons_per_letter < 26 else '?'
+                    post_letter = letters[post // neurons_per_letter] if post // neurons_per_letter < 26 else '?'
+
+                    if pre_letter != '?' and post_letter != '?':  # Allow same-letter connections
+                        pair_key = f"{pre_letter}→{post_letter}"
+                        if pair_key not in pair_weights:
+                            pair_weights[pair_key] = []
+                        pair_weights[pair_key].append(weight)
+
+            # Filter pairs with sufficient connections
+            filtered_pairs = []
+            for pair, weights_list in pair_weights.items():
+                if len(weights_list) >= 3:  # At least 3 connections (less strict than excitatory)
+                    avg_weight = np.mean(weights_list)
+                    std_weight = np.std(weights_list)
+                    filtered_pairs.append((pair, weights_list, avg_weight, std_weight))
+
+            print(f"📊 Found {len(filtered_pairs)} lateral inhibitory letter pairs")
+
+            if len(filtered_pairs) == 0:
+                ax.text(0.5, 0.5, "No lateral inhibitory pairs found", ha='center', va='center', transform=ax.transAxes)
+                ax.set_title("Lateral Inhibitory Weight Analysis")
+                return
+
+            # Sort by weight strength and get extremes
+            filtered_pairs.sort(key=lambda x: x[2], reverse=True)  # Sort by average weight
+            n_total = len(filtered_pairs)
+
+            # Select highest and lowest weights
+            if n_total >= 30:
+                highest_15 = filtered_pairs[:15]  # 15 highest weights
+                lowest_15 = filtered_pairs[-15:]  # 15 lowest weights
+                selected_pairs = highest_15 + lowest_15
+                colors = ['blue'] * 15 + ['red'] * 15  # Blue for highest, red for lowest
+                title_suffix = "15 Highest + 15 Lowest"
+            else:
+                # If fewer pairs available, split them in half
+                mid_point = n_total // 2
+                highest_pairs = filtered_pairs[:mid_point]
+                lowest_pairs = filtered_pairs[mid_point:]
+                selected_pairs = highest_pairs + lowest_pairs
+                colors = ['blue'] * len(highest_pairs) + ['red'] * len(lowest_pairs)
+                title_suffix = f"{len(highest_pairs)} Highest + {len(lowest_pairs)} Lowest"
+
+            # Create bar plot
+            pair_names = [pair[0] for pair in selected_pairs]
+            avg_weights = [pair[2] for pair in selected_pairs]
+            std_weights = [pair[3] for pair in selected_pairs]
+
+            x_pos = np.arange(len(pair_names))
+            bars = ax.bar(x_pos, avg_weights, yerr=std_weights, capsize=2, alpha=0.7, color=colors)
+
+            ax.set_title(f"Lateral Inhibitory Weights: {title_suffix}")
+            ax.set_xlabel("Letter Pairs")
+            ax.set_ylabel("Average Weight")
+            ax.set_xticks(x_pos)
+            ax.set_xticklabels(pair_names, rotation=45, ha='right', fontsize=8)
+
+            # Add value labels on bars
+            for i, (bar, weight) in enumerate(zip(bars, avg_weights)):
+                ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + std_weights[i],
+                       f'{weight:.4f}', ha='center', va='bottom', fontsize=6)
+
+            # Add legend
+            from matplotlib.patches import Patch
+            legend_elements = [
+                Patch(facecolor='blue', alpha=0.7, label='Highest Weights'),
+                Patch(facecolor='red', alpha=0.7, label='Lowest Weights')
+            ]
+            ax.legend(handles=legend_elements, loc='upper right')
+
+            ax.grid(True, alpha=0.3)
+
+        except Exception as e:
+            print(f"❌ Error analyzing lateral inhibitory weights: {e}")
+            ax.text(0.5, 0.5, f"Error: {str(e)}", ha='center', va='center', transform=ax.transAxes)
+
+    def _create_weight_matrices(self, ax3, ax4, network):
+        """Create heat maps for all letter relations in both excitatory and lateral inhibitory connections"""
+        try:
+            letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+            neurons_per_letter = 30
+            n_letters = 26
+
+            # Initialize weight matrices for letter-to-letter averages
+            excitatory_matrix = np.zeros((n_letters, n_letters))
+            inhibitory_matrix = np.zeros((n_letters, n_letters))
+            exc_count_matrix = np.zeros((n_letters, n_letters))
+            inh_count_matrix = np.zeros((n_letters, n_letters))
+
+            # Process excitatory weights
+            if hasattr(network, 'main_forward_synapses'):
+                synapses = network.main_forward_synapses
+                pre_neurons = synapses.i[:]
+                post_neurons = synapses.j[:]
+                weights = synapses.w[:] * 1000.0  # Convert to pA
+
+                for pre, post, weight in zip(pre_neurons, post_neurons, weights):
+                    if pre < 780 and post < 780:  # Only representation neurons
+                        pre_letter_idx = pre // neurons_per_letter
+                        post_letter_idx = post // neurons_per_letter
+                        if pre_letter_idx < 26 and post_letter_idx < 26:
+                            excitatory_matrix[pre_letter_idx, post_letter_idx] += weight
+                            exc_count_matrix[pre_letter_idx, post_letter_idx] += 1
+
+                # Average the weights
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    excitatory_matrix = np.divide(excitatory_matrix, exc_count_matrix,
+                                                out=np.zeros_like(excitatory_matrix),
+                                                where=exc_count_matrix!=0)
+
+                print(f"📊 Excitatory matrix: {np.count_nonzero(excitatory_matrix)} non-zero letter pairs")
+                print(f"📊 Excitatory range: {np.min(excitatory_matrix):.3f} - {np.max(excitatory_matrix):.3f} pA")
+
+            # Process lateral inhibitory weights
+            if hasattr(network, 'lateral_inhibitory_synapses'):
+                synapses = network.lateral_inhibitory_synapses
+                pre_neurons = synapses.i[:]
+                post_neurons = synapses.j[:]
+                weights = synapses.w[:]
+
+                for pre, post, weight in zip(pre_neurons, post_neurons, weights):
+                    if pre < 780 and post < 780:  # Only representation neurons
+                        pre_letter_idx = pre // neurons_per_letter
+                        post_letter_idx = post // neurons_per_letter
+                        if pre_letter_idx < 26 and post_letter_idx < 26:
+                            inhibitory_matrix[pre_letter_idx, post_letter_idx] += weight
+                            inh_count_matrix[pre_letter_idx, post_letter_idx] += 1
+
+                # Average the weights
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    inhibitory_matrix = np.divide(inhibitory_matrix, inh_count_matrix,
+                                                out=np.zeros_like(inhibitory_matrix),
+                                                where=inh_count_matrix!=0)
+
+                print(f"📊 Inhibitory matrix: {np.count_nonzero(inhibitory_matrix)} non-zero letter pairs")
+                print(f"📊 Inhibitory range: {np.min(inhibitory_matrix):.6f} - {np.max(inhibitory_matrix):.6f}")
+
+            # Create excitatory heat map (ax3)
+            if np.any(excitatory_matrix > 0):
+                im1 = ax3.imshow(excitatory_matrix, cmap='viridis', aspect='auto')
+                ax3.set_title("Excitatory Weights: Letter→Letter")
+                ax3.set_xlabel("To Letter")
+                ax3.set_ylabel("From Letter")
+
+                # Set tick labels
+                ax3.set_xticks(range(n_letters))
+                ax3.set_yticks(range(n_letters))
+                ax3.set_xticklabels(list(letters))
+                ax3.set_yticklabels(list(letters))
+
+                # Add colorbar
+                plt.colorbar(im1, ax=ax3, label='Weight (pA)')
+            else:
+                ax3.text(0.5, 0.5, "No excitatory letter relations", ha='center', va='center', transform=ax3.transAxes)
+                ax3.set_title("Excitatory Weights: Letter→Letter")
+
+            # Create lateral inhibitory heat map (ax4)
+            if np.any(inhibitory_matrix > 0):
+                im2 = ax4.imshow(inhibitory_matrix, cmap='Reds', aspect='auto')
+                ax4.set_title("Lateral Inhibitory Weights: Letter→Letter")
+                ax4.set_xlabel("To Letter")
+                ax4.set_ylabel("From Letter")
+
+                # Set tick labels
+                ax4.set_xticks(range(n_letters))
+                ax4.set_yticks(range(n_letters))
+                ax4.set_xticklabels(list(letters))
+                ax4.set_yticklabels(list(letters))
+
+                # Add colorbar
+                plt.colorbar(im2, ax=ax4, label='Weight')
+            else:
+                ax4.text(0.5, 0.5, "No lateral inhibitory letter relations", ha='center', va='center', transform=ax4.transAxes)
+                ax4.set_title("Lateral Inhibitory Weights: Letter→Letter")
+
+            print("✅ Weight matrices heat maps created")
+
+        except Exception as e:
+            print(f"❌ Error creating weight matrices: {e}")
+            ax3.text(0.5, 0.5, f"Error: {str(e)}", ha='center', va='center', transform=ax3.transAxes)
+            ax4.text(0.5, 0.5, f"Error: {str(e)}", ha='center', va='center', transform=ax4.transAxes)
+            import traceback
+            traceback.print_exc()
 
     def show(self):
         """Show the visualization"""

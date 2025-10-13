@@ -168,6 +168,9 @@ class NestStyleControlPanel:
         # Inhibitory holes display controls
         self._setup_inhibitory_holes_controls()
 
+        # Analysis controls
+        self._setup_analysis_controls()
+
         # Initialize synapse display state
         self.show_synapses = False
         self.synapse_threshold = 1.0  # pA
@@ -187,12 +190,21 @@ class NestStyleControlPanel:
         # Inhibitory holes threshold slider
         ax_inhib_holes_thresh = plt.axes([0.1, 0.08, 0.8, 0.03], figure=self.control_fig)
         self.sliders['inhibitory_hole_threshold'] = Slider(
-            ax_inhib_holes_thresh, 'Inhib Hole Thresh', 0.001, 0.01,
-            valinit=0.003, valfmt='%.3f'
+            ax_inhib_holes_thresh, 'Inhib Hole Thresh', 0.0, 0.02,
+            valinit=0.003, valfmt='%.4f'
         )
         self.sliders['inhibitory_hole_threshold'].on_changed(self._on_inhibitory_hole_threshold_changed)
 
         print("✅ Inhibitory holes display controls setup")
+
+    def _setup_analysis_controls(self):
+        """Setup letter pair analysis controls"""
+        # Letter Pair Analysis button
+        ax_analysis = plt.axes([0.1, 0.02, 0.8, 0.04], figure=self.control_fig)
+        self.buttons['analysis'] = Button(ax_analysis, 'Letter Pair Analysis', color='lightblue')
+        self.buttons['analysis'].on_clicked(self._on_show_analysis_panel)
+
+        print("✅ Analysis controls setup")
 
     def _get_current_network_values(self):
         """Get current values from the network for slider initialization"""
@@ -475,8 +487,8 @@ class NestStyleControlPanel:
     def _on_inhibitory_hole_threshold_changed(self, val):
         """Handle inhibitory hole threshold slider change"""
         self.inhibitory_hole_threshold = val
-        print(f"🔧 Inhibitory hole threshold: {val:.3f}")
-        self._update_status(f"Inhib thresh: {val:.3f}")
+        print(f"🔧 Inhibitory hole threshold: {val:.4f}")
+        self._update_status(f"Inhib thresh: {val:.4f}")
 
         # Update GUI threshold
         self.gui.inhibitory_hole_threshold = val
@@ -490,6 +502,19 @@ class NestStyleControlPanel:
             }
             self.gui._update_raster_plot(nest_data)
             print("🔧 Refreshed raster plot with updated inhibitory hole threshold")
+
+    def _on_show_analysis_panel(self, event):
+        """Handle letter pair analysis button click"""
+        print("📊 Letter Pair Analysis button clicked")
+        try:
+            if hasattr(self.gui, 'show_letter_pair_analysis'):
+                self.gui.show_letter_pair_analysis()
+            else:
+                print("❌ No letter pair analysis method available in GUI")
+        except Exception as e:
+            print(f"❌ Error showing letter pair analysis: {e}")
+            import traceback
+            traceback.print_exc()
 
     def _apply_all_parameters(self):
         """Apply all current slider values to the network"""
