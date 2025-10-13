@@ -318,16 +318,42 @@ class HRRNetwork:
         self.global_inhibitory_synapses.connect(p=0.1)  # Reduced connectivity for subset pattern
         self.global_inhibitory_synapses.w = 'rand() * 2.0 + 1.0'  # Enhanced inhibition: 1-3 nA for better exc-inh balance
 
-        # Lateral inhibition: representation → representation (Vogels-type, all-to-all)
+        # Lateral inhibition: representation → representation (Full Vogels STDP with depression)
+        vogels_eqs = '''
+        w : 1
+        dApre/dt = -Apre/taupre : 1 (event-driven)
+        dApost/dt = -Apost/taupost : 1 (event-driven)
+        taupre : second (constant)
+        taupost : second (constant)
+        eta : 1 (constant)
+        alpha : 1 (constant)
+        rho : Hz (constant)
+        '''
+
         self.lateral_inhibitory_synapses = Synapses(
             self.representation_neurons,
             self.representation_neurons,
-            'w : 1',
-            on_pre='I_syn_post -= w * nA'
+            model=vogels_eqs,
+            on_pre='''
+            Apre += 1
+            w = clip(w + eta * (Apost - alpha * rho * taupre), 0, inf)
+            I_syn_post -= w * nA
+            ''',
+            on_post='''
+            Apost += 1
+            w = clip(w + eta * Apre - eta * alpha * rho * taupost, 0, inf)
+            '''
         )
 
         # All-to-all lateral inhibition with Vogels-type weights
         self.lateral_inhibitory_synapses.connect('i != j')  # Connect all-to-all except self-connections
+
+        # Initialize Vogels STDP parameters
+        self.lateral_inhibitory_synapses.taupre = 20*ms
+        self.lateral_inhibitory_synapses.taupost = 20*ms
+        self.lateral_inhibitory_synapses.eta = 0.002  # Learning rate for inhibitory STDP
+        self.lateral_inhibitory_synapses.alpha = 2.0  # Asymmetry parameter
+        self.lateral_inhibitory_synapses.rho = 10*Hz  # Target firing rate for depression baseline
         self.lateral_inhibitory_synapses.w = 0.003  # Enhanced lateral inhibition (3x) for desynchronization
 
         print(f"   🔗 {total_synapses} forward synapses (competitive multi-delay STDP)")
