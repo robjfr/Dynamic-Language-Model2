@@ -257,6 +257,7 @@ class HRRNetwork:
                 model=multiple_delay_synapse_eqs,
                 on_pre='''
                 Apre += 1
+                w = clip(w - alpha_eff * eta_eff * Apost * int(Apost > activity_threshold), wmin, wmax)
                 I_syn_post += w * nA
                 ''',
                 on_post='''
