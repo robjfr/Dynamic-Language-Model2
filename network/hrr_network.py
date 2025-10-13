@@ -257,12 +257,11 @@ class HRRNetwork:
                 model=multiple_delay_synapse_eqs,
                 on_pre='''
                 Apre += 1
-                w = clip(w + eta_eff * Apost * int(Apost > activity_threshold), wmin, wmax)
                 I_syn_post += w * nA
                 ''',
                 on_post='''
                 Apost += 1
-                w = clip(w - alpha_eff * eta_eff * Apre * int(Apre > activity_threshold), wmin, wmax)
+                w = clip(w + eta_eff * Apre * int(Apre > activity_threshold), wmin, wmax)
                 ''',
                 delay=delay_ms*ms,  # Set delay for this synapse group
                 method='euler'

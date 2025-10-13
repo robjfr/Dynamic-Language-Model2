@@ -322,9 +322,15 @@ class NestStyleGUI:
                             pre_y = neuron_to_y.get(pre, pre)  # Fallback to original ID if not mapped
                             post_y = neuron_to_y.get(post, post)  # Fallback to original ID if not mapped
 
+                            # Draw red line from pre to post
                             ax.plot([pre_time, post_time], [pre_y, post_y],
-                                   color='gray', alpha=alpha, linewidth=linewidth,
+                                   color='red', alpha=alpha, linewidth=linewidth,
                                    zorder=1)  # Above background, below spikes
+
+                            # Add dot at pre-synaptic origin to show direction
+                            ax.plot(pre_time, pre_y, 'o',
+                                   color='darkred', markersize=4, alpha=alpha+0.2,
+                                   zorder=2)  # Above line, below spikes
                             drawn_count += 1
 
                 print(f"🔗 Drew {drawn_count} synapses above {self.synapse_threshold:.1f}pA threshold")
@@ -799,24 +805,33 @@ class NestStyleGUI:
                             pair_weights[pair_key] = []
                         pair_weights[pair_key].append(weight)
 
-            # Filter pairs with sufficient connections and meaningful weights
-            filtered_pairs = []
+            # Debug: Show all pairs before filtering
+            print(f"📊 Total letter pairs found: {len(pair_weights)}")
+            if len(pair_weights) > 0:
+                sample_pairs = list(pair_weights.items())[:5]
+                for pair, weights in sample_pairs:
+                    avg_w = np.mean(weights) if weights else 0
+                    print(f"    {pair}: {len(weights)} connections, avg weight: {avg_w:.6f}")
+
+            # Convert to list and sort by average weight (highest first)
+            all_pairs = []
             for pair, weights_list in pair_weights.items():
-                if len(weights_list) >= 5:  # At least 5 connections
+                if len(weights_list) >= 1:  # At least 1 connection
                     avg_weight = np.mean(weights_list)
-                    if avg_weight > 0.005:  # Meaningful weight threshold
-                        filtered_pairs.append((pair, weights_list, avg_weight))
+                    all_pairs.append((pair, weights_list, avg_weight))
 
-            print(f"📊 Found {len(filtered_pairs)} letter pairs with sufficient connections")
+            # Sort by weight strength and take top connections
+            all_pairs.sort(key=lambda x: x[2], reverse=True)
+            top_pairs = all_pairs[:20]  # Show top 20 highest weight pairs
 
-            if len(filtered_pairs) == 0:
-                ax.text(0.5, 0.5, "No significant letter pairs found", ha='center', va='center', transform=ax.transAxes)
+            print(f"📊 Showing top 20 letter pairs by weight (out of {len(all_pairs)} total)")
+            for i, (pair, weights, avg_w) in enumerate(top_pairs[:5]):
+                print(f"    #{i+1}: {pair} = {avg_w:.3f} pA ({len(weights)} connections)")
+
+            if len(top_pairs) == 0:
+                ax.text(0.5, 0.5, "No letter pairs found", ha='center', va='center', transform=ax.transAxes)
                 ax.set_title("Excitatory Weight Distribution")
                 return
-
-            # Sort by average weight and take top pairs for visualization
-            filtered_pairs.sort(key=lambda x: x[2], reverse=True)
-            top_pairs = filtered_pairs[:20]  # Show top 20 pairs
 
             # Create bar plot
             pair_names = [pair[0] for pair in top_pairs]
