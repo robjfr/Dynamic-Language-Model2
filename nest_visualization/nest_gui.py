@@ -178,8 +178,8 @@ class NestStyleGUI:
 
         print(f"🔍 Time window updated: {view_start:.0f}ms - {view_end:.0f}ms")
 
-    def _draw_synapses(self, ax, spike_times, neuron_ids):
-        """Draw synapses between spiking neurons above threshold"""
+    def _draw_synapses(self, ax, spike_times, neuron_ids, neuron_to_y):
+        """Draw synapses between spiking neurons above threshold using compact mapping"""
         print(f"🔍 _draw_synapses called: show_synapses={self.show_synapses}, threshold={self.synapse_threshold:.1f}pA")
 
         try:
@@ -315,7 +315,11 @@ class NestStyleGUI:
                             pre_time = pre_spike_times[0]
                             post_time = post_spike_times[0]
 
-                            ax.plot([pre_time, post_time], [pre, post],
+                            # Map neuron IDs to compact y-positions
+                            pre_y = neuron_to_y.get(pre, pre)  # Fallback to original ID if not mapped
+                            post_y = neuron_to_y.get(post, post)  # Fallback to original ID if not mapped
+
+                            ax.plot([pre_time, post_time], [pre_y, post_y],
                                    color='gray', alpha=alpha, linewidth=linewidth,
                                    zorder=1)  # Above background, below spikes
                             drawn_count += 1
@@ -523,7 +527,7 @@ class NestStyleGUI:
 
         # Draw synapses between spiking neurons if enabled (AFTER axis limits are set)
         if self.show_synapses and len(spike_times) > 0:
-            self._draw_synapses(ax, spike_times, neuron_ids)
+            self._draw_synapses(ax, spike_times, neuron_ids, neuron_to_y)
         ax.set_xlabel('Time (ms)')
         ax.set_ylabel('Neuron Index (0-779: Letters, 780+: Inhibitory)')
 
