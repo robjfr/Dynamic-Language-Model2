@@ -272,7 +272,8 @@ class HRRNetwork:
             #synapses.connect()  # All-to-all connectivity for each delay group
 			# All-to-all still too much. Back to percentage connection. 70% too much. 50% works.
             #synapses.connect(p=0.6)  # 50% sparse -  connectivity for each delay group
-            synapses.connect(p=0.001)  # Sparse connectivity: 0.1% per delay group for total ~0.7% across 7 groups
+            #synapses.connect(p=0.02)  # Increased for prediction: 2% per delay group for total ~14% across 7 groups
+            synapses.connect(p=0.1)  # Steadily increasing to try and find point of control, but predictive sequence
 
             # Set competitive STDP parameters
             synapses.taupre = self.config['taupre']
