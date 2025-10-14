@@ -108,24 +108,48 @@ class NestStylePlotter:
         # Excitatory weights histogram
         if hasattr(network, 'main_forward_synapses'):
             weights = network.main_forward_synapses.w[:]
-            self.weight_ax.hist(weights, bins=50, alpha=0.7, color='blue')
-            self.weight_ax.axvline(np.mean(weights), color='red', linestyle='--',
-                                  label=f'μ={np.mean(weights):.3f}')
+            n, bins, patches = self.weight_ax.hist(weights, bins=100, alpha=0.7, color='lightgreen', edgecolor='black')
+            self.weight_ax.set_yscale('log')
+
+            mean_weight = np.mean(weights)
+            std_weight = np.std(weights)
+            min_weight = np.min(weights)
+            max_weight = np.max(weights)
+            unique_weights = len(np.unique(weights))
+
+            self.weight_ax.axvline(mean_weight, color='red', linestyle='--',
+                                  label=f'μ={mean_weight:.3f}')
             self.weight_ax.legend()
-            self.weight_ax.set_xlabel('Excitatory Synapse Weights')
-            self.weight_ax.set_ylabel('Count')
-            self.weight_ax.set_title('Excitatory Weight Distribution')
+            self.weight_ax.set_xlabel('Excitatory Synapse Weights (pA)')
+            self.weight_ax.set_ylabel('Frequency (Log)')
+            self.weight_ax.set_title(f'Excitatory Weights (μ={mean_weight:.1f}, σ={std_weight:.1f})')
+
+            # Set appropriate x-axis range
+            self.weight_ax.set_xlim(min_weight - 0.01, max_weight + 0.01)
+            print(f"🔍 Excitatory weights: {len(weights)} synapses, {unique_weights} unique, range [{min_weight:.3f}, {max_weight:.3f}]")
 
         # Lateral inhibitory weights histogram
         if hasattr(network, 'lateral_inhibitory_synapses'):
             lat_weights = network.lateral_inhibitory_synapses.w[:]
-            self.lateral_ax.hist(lat_weights, bins=50, alpha=0.7, color='red')
-            self.lateral_ax.axvline(np.mean(lat_weights), color='blue', linestyle='--',
-                                   label=f'μ={np.mean(lat_weights):.4f}')
+            n, bins, patches = self.lateral_ax.hist(lat_weights, bins=100, alpha=0.7, color='skyblue', edgecolor='black')
+            self.lateral_ax.set_yscale('log')
+
+            mean_weight = np.mean(lat_weights)
+            std_weight = np.std(lat_weights)
+            min_weight = np.min(lat_weights)
+            max_weight = np.max(lat_weights)
+            unique_weights = len(np.unique(lat_weights))
+
+            self.lateral_ax.axvline(mean_weight, color='blue', linestyle='--',
+                                   label=f'μ={mean_weight:.4f}')
             self.lateral_ax.legend()
             self.lateral_ax.set_xlabel('Lateral Inhibitory Synapse Weights')
-            self.lateral_ax.set_ylabel('Count')
-            self.lateral_ax.set_title('Lateral Inhibitory Weight Distribution')
+            self.lateral_ax.set_ylabel('Frequency (Log)')
+            self.lateral_ax.set_title(f'Inhibitory Weights (μ={mean_weight:.4f}, σ={std_weight:.4f})')
+
+            # Set appropriate x-axis range
+            self.lateral_ax.set_xlim(min_weight - 0.001, max_weight + 0.001)
+            print(f"🔍 Inhibitory weights: {len(lat_weights)} synapses, {unique_weights} unique, range [{min_weight:.4f}, {max_weight:.4f}]")
 
         # Draw immediately (NEST style)
         self.fig.canvas.draw()

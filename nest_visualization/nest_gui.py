@@ -686,17 +686,22 @@ class NestStyleGUI:
             ax.clear()  # Simple clear - NEST style
 
             weights = nest_data['excitatory_weights']
-            # Filter out zero weights for log scale
-            weights_nonzero = weights[weights > 0]
-            if len(weights_nonzero) > 0:
-                ax.hist(weights_nonzero, bins=50, alpha=0.7, color='blue')
-                ax.axvline(np.mean(weights_nonzero), color='red', linestyle='--',
-                          label=f'μ={np.mean(weights_nonzero):.3f}')
-                ax.set_xscale('log')
+            if len(weights) > 0:
+                n, bins, patches = ax.hist(weights, bins=100, alpha=0.7, color='lightgreen', edgecolor='black')
+                ax.set_yscale('log')
+
+                mean_weight = np.mean(weights)
+                std_weight = np.std(weights)
+                min_weight = np.min(weights)
+                max_weight = np.max(weights)
+
+                ax.axvline(mean_weight, color='red', linestyle='--',
+                          label=f'μ={mean_weight:.3f}')
                 ax.legend()
-            ax.set_xlabel('Weight (log scale)')
-            ax.set_ylabel('Count')
-            ax.set_title('Excitatory Weights')
+                ax.set_xlim(min_weight - 0.01, max_weight + 0.01)
+            ax.set_xlabel('Excitatory Synapse Weights (pA)')
+            ax.set_ylabel('Frequency (Log)')
+            ax.set_title(f'Excitatory Weights (μ={mean_weight:.1f}, σ={std_weight:.1f})')
 
         # Inhibitory weights
         if 'inhibitory_weights' in nest_data:
@@ -704,17 +709,22 @@ class NestStyleGUI:
             ax.clear()  # Simple clear - NEST style
 
             weights = nest_data['inhibitory_weights']
-            # Filter out zero weights for log scale
-            weights_nonzero = weights[weights > 0]
-            if len(weights_nonzero) > 0:
-                ax.hist(weights_nonzero, bins=50, alpha=0.7, color='red')
-                ax.axvline(np.mean(weights_nonzero), color='blue', linestyle='--',
-                          label=f'μ={np.mean(weights_nonzero):.4f}')
-                ax.set_xscale('log')
+            if len(weights) > 0:
+                n, bins, patches = ax.hist(weights, bins=100, alpha=0.7, color='skyblue', edgecolor='black')
+                ax.set_yscale('log')
+
+                mean_weight = np.mean(weights)
+                std_weight = np.std(weights)
+                min_weight = np.min(weights)
+                max_weight = np.max(weights)
+
+                ax.axvline(mean_weight, color='blue', linestyle='--',
+                          label=f'μ={mean_weight:.4f}')
                 ax.legend()
-            ax.set_xlabel('Weight (log scale)')
-            ax.set_ylabel('Count')
-            ax.set_title('Inhibitory Weights')
+                ax.set_xlim(min_weight - 0.001, max_weight + 0.001)
+            ax.set_xlabel('Lateral Inhibitory Synapse Weights')
+            ax.set_ylabel('Frequency (Log)')
+            ax.set_title(f'Inhibitory Weights (μ={mean_weight:.4f}, σ={std_weight:.4f})')
 
     def _update_stats(self, nest_data):
         """Update statistics plot"""

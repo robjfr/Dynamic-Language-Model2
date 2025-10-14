@@ -190,7 +190,7 @@ class NestStyleControlPanel:
         # Inhibitory holes threshold slider
         ax_inhib_holes_thresh = plt.axes([0.1, 0.08, 0.8, 0.03], figure=self.control_fig)
         self.sliders['inhibitory_hole_threshold'] = Slider(
-            ax_inhib_holes_thresh, 'Inhib Hole Thresh', 0.0, 0.02,
+            ax_inhib_holes_thresh, 'Inhib Hole Thresh', 0.0, 0.15,
             valinit=0.003, valfmt='%.4f'
         )
         self.sliders['inhibitory_hole_threshold'].on_changed(self._on_inhibitory_hole_threshold_changed)
