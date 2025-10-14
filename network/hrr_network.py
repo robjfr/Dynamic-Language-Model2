@@ -323,11 +323,16 @@ class HRRNetwork:
         w : 1
         dApre/dt = -Apre/taupre : 1 (event-driven)
         dApost/dt = -Apost/taupost : 1 (event-driven)
+        dApre_fast/dt = -Apre_fast/tau_fast : 1 (event-driven)
+        dApost_fast/dt = -Apost_fast/tau_fast : 1 (event-driven)
         taupre : second (constant)
         taupost : second (constant)
+        tau_fast : second (constant)
         eta : 1 (constant)
+        eta_pot : 1 (constant)
         alpha : 1 (constant)
         rho : Hz (constant)
+        activity_threshold : 1 (constant)
         '''
 
         self.lateral_inhibitory_synapses = Synapses(
@@ -336,12 +341,14 @@ class HRRNetwork:
             model=vogels_eqs,
             on_pre='''
             Apre += 1
-            w = clip(w - eta * alpha * Apost, 0, inf)
+            Apre_fast += 1
+            w = clip(w + eta_pot * Apost_fast * int(Apost_fast > 0.01) * int(Apre_fast > 0.01) - eta * alpha * int(Apost > activity_threshold) * int(Apre > activity_threshold), 0, inf)
             I_syn_post -= w * nA
             ''',
             on_post='''
             Apost += 1
-            w = clip(w - eta * alpha * Apre, 0, inf)
+            Apost_fast += 1
+            w = clip(w + eta_pot * Apre_fast * int(Apre_fast > 0.01) * int(Apost_fast > 0.01) - eta * alpha * int(Apre > activity_threshold) * int(Apost > activity_threshold), 0, inf)
             '''
         )
 
@@ -349,11 +356,14 @@ class HRRNetwork:
         self.lateral_inhibitory_synapses.connect('i != j')  # Connect all-to-all except self-connections
 
         # Initialize Vogels STDP parameters
-        self.lateral_inhibitory_synapses.taupre = 20*ms
-        self.lateral_inhibitory_synapses.taupost = 20*ms
-        self.lateral_inhibitory_synapses.eta = 0.002  # Learning rate for inhibitory STDP
-        self.lateral_inhibitory_synapses.alpha = 2.0  # Asymmetry parameter
+        self.lateral_inhibitory_synapses.taupre = 15*ms  # Slow traces for depression
+        self.lateral_inhibitory_synapses.taupost = 15*ms
+        self.lateral_inhibitory_synapses.tau_fast = 5*ms  # Fast traces for potentiation
+        self.lateral_inhibitory_synapses.eta = 0.002  # Learning rate for inhibitory STDP (depression)
+        self.lateral_inhibitory_synapses.eta_pot = 0.010  # Potentiation learning rate (5x stronger)
+        self.lateral_inhibitory_synapses.alpha = 2.0  # Asymmetry parameter for depression
         self.lateral_inhibitory_synapses.rho = 10*Hz  # Target firing rate for depression baseline
+        self.lateral_inhibitory_synapses.activity_threshold = self.config['activity_threshold']  # Same as excitatory
         self.lateral_inhibitory_synapses.w = 0.003  # Enhanced lateral inhibition (3x) for desynchronization
 
         print(f"   🔗 {total_synapses} forward synapses (competitive multi-delay STDP)")
