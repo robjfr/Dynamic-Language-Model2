@@ -456,8 +456,8 @@ class NestStyleControlPanel:
                 'spike_times': self.gui.current_spike_data['spike_times'],
                 'neuron_ids': self.gui.current_spike_data['neuron_ids']
             }
-            self.gui._update_raster_plot(nest_data, disable_auto_follow=True)
-            print("🔧 Refreshed raster plot with synapses")
+            self.gui._update_raster_view()
+            print("🔧 Refreshed raster view with synapses")
         # Also refresh if we have any previous results stored
         elif hasattr(self, 'current_results') and self.current_results:
             self.gui.update_display(self.current_results)
@@ -479,8 +479,8 @@ class NestStyleControlPanel:
                 'spike_times': self.gui.current_spike_data['spike_times'],
                 'neuron_ids': self.gui.current_spike_data['neuron_ids']
             }
-            self.gui._update_raster_plot(nest_data, disable_auto_follow=True)
-            print("🔧 Refreshed raster plot with updated threshold")
+            self.gui._update_raster_view()
+            print("🔧 Refreshed raster view with updated threshold")
 
     def _on_auto_follow_toggle(self, label):
         """Handle auto-follow latest spikes toggle"""
@@ -508,8 +508,8 @@ class NestStyleControlPanel:
                 'spike_times': self.gui.current_spike_data['spike_times'],
                 'neuron_ids': self.gui.current_spike_data['neuron_ids']
             }
-            self.gui._update_raster_plot(nest_data, disable_auto_follow=True)
-            print("🔧 Refreshed raster plot with inhibitory holes")
+            self.gui._update_raster_view()
+            print("🔧 Refreshed raster view with inhibitory holes")
 
     def _on_inhibitory_hole_threshold_changed(self, val):
         """Handle inhibitory hole threshold slider change"""
@@ -527,8 +527,8 @@ class NestStyleControlPanel:
                 'spike_times': self.gui.current_spike_data['spike_times'],
                 'neuron_ids': self.gui.current_spike_data['neuron_ids']
             }
-            self.gui._update_raster_plot(nest_data, disable_auto_follow=True)
-            print("🔧 Refreshed raster plot with updated inhibitory hole threshold")
+            self.gui._update_raster_view()
+            print("🔧 Refreshed raster view with updated inhibitory hole threshold")
 
     def _on_show_analysis_panel(self, event):
         """Handle letter pair analysis button click"""

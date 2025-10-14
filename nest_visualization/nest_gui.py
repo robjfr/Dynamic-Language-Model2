@@ -176,16 +176,16 @@ class NestStyleGUI:
         ax.set_xlim(view_start, view_end)
         ax.set_title(f'Spike Raster (Letter-coded) - Window: {view_start:.0f}-{view_end:.0f}ms')
 
-        # Redraw synapses for the new time window if enabled
-        if (self.show_synapses or self.show_inhibitory_holes) and hasattr(self, 'current_spike_data'):
-            # Get neuron mapping from last raster plot update
-            if hasattr(self, '_last_neuron_to_y'):
-                neuron_to_y = self._last_neuron_to_y
+        # Always clear previous synapse overlays, then redraw if enabled
+        if hasattr(self, 'current_spike_data'):
+            # Clear previous synapse overlays
+            for line in ax.lines[:]:
+                if hasattr(line, '_synapse_line'):  # Mark synapse lines
+                    line.remove()
 
-                # Clear previous synapse overlays
-                for line in ax.lines[:]:
-                    if hasattr(line, '_synapse_line'):  # Mark synapse lines
-                        line.remove()
+            # Redraw synapses in new time window only if enabled
+            if (self.show_synapses or self.show_inhibitory_holes) and hasattr(self, '_last_neuron_to_y'):
+                neuron_to_y = self._last_neuron_to_y
 
                 # Redraw synapses in new time window
                 if self.show_synapses:
@@ -549,7 +549,7 @@ class NestStyleGUI:
             import traceback
             traceback.print_exc()
 
-    def _update_raster_plot(self, nest_data, disable_auto_follow=False):
+    def _update_raster_plot(self, nest_data):
         """Update raster plot using NEST-style approach"""
         ax = self.axes['raster']
         ax.clear()  # Simple clear - NEST style
@@ -634,8 +634,8 @@ class NestStyleGUI:
         if len(spike_times) > 0:
             latest_time = np.max(spike_times)
 
-            # Auto-follow latest spikes if enabled and not disabled for this call
-            if self.auto_follow_latest and not disable_auto_follow:
+            # Auto-follow latest spikes if enabled
+            if self.auto_follow_latest:
                 view_start = max(0, latest_time - self.time_window_size)
                 view_end = latest_time + 50  # 50ms padding
                 self.current_time_start = view_start
