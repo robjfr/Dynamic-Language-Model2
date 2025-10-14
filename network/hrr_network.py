@@ -32,6 +32,10 @@ class HRRNetwork:
             'activity_threshold': 0.5,  # Higher threshold requires bursts for potentiation
             'wmax': 20.0,
             'wmin': 0.0,
+
+            # Background Poisson noise parameters
+            'background_rate': 0.0*Hz,  # Default: no background noise
+            'background_weight': 0.5*nA,  # Weight of background connections
         }
 
         if config:
@@ -96,6 +100,12 @@ class HRRNetwork:
             neurons.R_m = 100 * Mohm
             neurons.I_syn = 0 * amp  # Explicit initial current (defaults to 0 anyway)
             neurons.v = -70 * mV + 10 * mV * rand()  # Add noise to initial conditions
+
+        # Create background Poisson noise generator
+        self.background_poisson = PoissonGroup(
+            self.config['num_representation_neurons'],
+            self.config['background_rate']
+        )
 
     def _initialize_temporal_codes(self):
         """Initialize Johnson & Venayagamoorthy temporal delay codes for letters"""
@@ -365,12 +375,23 @@ class HRRNetwork:
         self.lateral_inhibitory_synapses.alpha = 2.0  # Asymmetry parameter for depression
         self.lateral_inhibitory_synapses.rho = 10*Hz  # Target firing rate for depression baseline
         self.lateral_inhibitory_synapses.activity_threshold = self.config['activity_threshold']  # Same as excitatory
-        self.lateral_inhibitory_synapses.w = 0.003  # Enhanced lateral inhibition (3x) for desynchronization
+        #self.lateral_inhibitory_synapses.w = 0.015  # Higher baseline for better hole contrast (15 pA)
+        self.lateral_inhibitory_synapses.w = 0.020  # Higher baseline with boosted input drive (20 pA)
 
         print(f"   🔗 {total_synapses} forward synapses (competitive multi-delay STDP)")
         print(f"   🔗 {len(self.backward_synapses)} backward synapses (static E->I)")
         print(f"   🔗 {len(self.global_inhibitory_synapses)} global inhibitory synapses (subset, graded)")
         print(f"   🔗 {len(self.lateral_inhibitory_synapses)} lateral inhibitory synapses (all-to-all Vogels)")
+
+        # Create background Poisson connections (one-to-one mapping)
+        self.background_synapses = Synapses(
+            self.background_poisson,
+            self.representation_neurons,
+            on_pre='I_syn_post += 0.5*nA'
+        )
+        self.background_synapses.connect(j='i')  # One-to-one connection
+
+        print(f"   🔗 {len(self.background_synapses)} background Poisson connections")
 
     def _setup_monitoring(self):
         """Setup spike and weight monitoring"""
@@ -390,6 +411,7 @@ class HRRNetwork:
         """Create the Brian2 network once during initialization"""
         network_objects = [
             self.representation_neurons, self.inhibitory_neurons,
+            self.background_poisson, self.background_synapses,
             self.backward_synapses,
             self.global_inhibitory_synapses, self.lateral_inhibitory_synapses,
             self.repr_spikes, self.inhib_spikes, self.weight_monitor
@@ -466,7 +488,7 @@ class HRRNetwork:
             self.input_group,
             self.representation_neurons,
             #on_pre='I_syn_post += 0.225*nA'  # 400 pA input current to drive targeted neurons
-            on_pre='I_syn_post += 1.5*nA'  # now lack of current decay is fixed, need more current to fire
+            on_pre='I_syn_post += 3.0*nA'  # Boosted for higher baseline inhibition
         )
 
         # Connect each spike generator to its corresponding representation neuron
@@ -513,6 +535,14 @@ class HRRNetwork:
         print(f"      Duration: {len(word) * letter_duration}ms")
 
         return word_temporal_pattern
+
+    def set_background_rate(self, rate):
+        """Update the background Poisson firing rate"""
+        if isinstance(rate, (int, float)):
+            rate = rate * Hz
+        self.config['background_rate'] = rate
+        self.background_poisson.rates = rate
+        print(f"🔍 Background Poisson rate set to {rate}")
 
     def run_simulation(self, duration=None, word=None):
         """Run the Brian2 simulation - reuses existing network"""

@@ -176,6 +176,25 @@ class NestStyleGUI:
         ax.set_xlim(view_start, view_end)
         ax.set_title(f'Spike Raster (Letter-coded) - Window: {view_start:.0f}-{view_end:.0f}ms')
 
+        # Redraw synapses for the new time window if enabled
+        if (self.show_synapses or self.show_inhibitory_holes) and hasattr(self, 'current_spike_data'):
+            # Get neuron mapping from last raster plot update
+            if hasattr(self, '_last_neuron_to_y'):
+                neuron_to_y = self._last_neuron_to_y
+
+                # Clear previous synapse overlays
+                for line in ax.lines[:]:
+                    if hasattr(line, '_synapse_line'):  # Mark synapse lines
+                        line.remove()
+
+                # Redraw synapses in new time window
+                if self.show_synapses:
+                    self._draw_synapses(ax, spike_times, neuron_ids, neuron_to_y)
+
+                # Redraw inhibitory holes in new time window
+                if self.show_inhibitory_holes:
+                    self._draw_inhibitory_holes(ax, spike_times, neuron_ids, neuron_to_y)
+
         # Update the figure
         self.fig.canvas.draw_idle()
 
@@ -323,14 +342,16 @@ class NestStyleGUI:
                             post_y = neuron_to_y.get(post, post)  # Fallback to original ID if not mapped
 
                             # Draw red line from pre to post
-                            ax.plot([pre_time, post_time], [pre_y, post_y],
+                            line = ax.plot([pre_time, post_time], [pre_y, post_y],
                                    color='red', alpha=alpha, linewidth=linewidth,
-                                   zorder=1)  # Above background, below spikes
+                                   zorder=1)[0]  # Above background, below spikes
+                            line._synapse_line = True  # Mark for clearing
 
                             # Add dot at pre-synaptic origin to show direction
-                            ax.plot(pre_time, pre_y, 'o',
+                            dot = ax.plot(pre_time, pre_y, 'o',
                                    color='darkred', markersize=4, alpha=alpha+0.2,
-                                   zorder=2)  # Above line, below spikes
+                                   zorder=2)[0]  # Above line, below spikes
+                            dot._synapse_line = True  # Mark for clearing
                             drawn_count += 1
 
                 print(f"🔗 Drew {drawn_count} synapses above {self.synapse_threshold:.1f}pA threshold")
@@ -449,10 +470,17 @@ class NestStyleGUI:
                         alpha = min(0.7, max(0.2, weight / (self.inhibitory_hole_threshold * 3)))
                         linewidth = 1.0
 
-                        ax.plot([pre_time, post_time], [pre_y, post_y],
+                        line = ax.plot([pre_time, post_time], [pre_y, post_y],
                                color='red', alpha=alpha, linewidth=linewidth,
                                linestyle='--',  # Dashed to distinguish from excitatory
-                               zorder=2)  # Above regular synapses
+                               zorder=2)[0]  # Above regular synapses
+                        line._synapse_line = True  # Mark for clearing
+
+                        # Add dot at pre-synaptic origin to show direction (like excitatory synapses)
+                        dot = ax.plot(pre_time, pre_y, 'o',
+                               color='darkred', markersize=4, alpha=alpha+0.2,
+                               zorder=3)[0]  # Above line, below spikes
+                        dot._synapse_line = True  # Mark for clearing
                         drawn_count += 1
 
             print(f"🔗 Drew {drawn_count} weak lateral inhibitory connections (holes)")
@@ -521,7 +549,7 @@ class NestStyleGUI:
             import traceback
             traceback.print_exc()
 
-    def _update_raster_plot(self, nest_data):
+    def _update_raster_plot(self, nest_data, disable_auto_follow=False):
         """Update raster plot using NEST-style approach"""
         ax = self.axes['raster']
         ax.clear()  # Simple clear - NEST style
@@ -606,8 +634,8 @@ class NestStyleGUI:
         if len(spike_times) > 0:
             latest_time = np.max(spike_times)
 
-            # Auto-follow latest spikes if enabled
-            if self.auto_follow_latest:
+            # Auto-follow latest spikes if enabled and not disabled for this call
+            if self.auto_follow_latest and not disable_auto_follow:
                 view_start = max(0, latest_time - self.time_window_size)
                 view_end = latest_time + 50  # 50ms padding
                 self.current_time_start = view_start
@@ -653,6 +681,9 @@ class NestStyleGUI:
             ax.set_ylim(0, 1)  # Default small range when no spikes
             ax.set_ylabel('Neuron Index')
             print("🔍 No spikes - using default y-axis range 0-1")
+
+        # Store neuron mapping for time axis updates
+        self._last_neuron_to_y = neuron_to_y
 
         # Draw synapses between spiking neurons if enabled (AFTER axis limits are set)
         if self.show_synapses and len(spike_times) > 0:

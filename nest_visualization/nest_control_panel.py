@@ -97,7 +97,7 @@ class NestStyleControlPanel:
                             ha='center', va='center', fontsize=11, fontweight='bold',
                             transform=self.control_ax.transAxes)
 
-        y_positions = [0.64, 0.58, 0.52, 0.46]  # NEST-style spacing
+        y_positions = [0.64, 0.58, 0.52, 0.46, 0.40]  # NEST-style spacing
 
         # Get current network values for accurate slider initialization
         current_values = self._get_current_network_values()
@@ -133,6 +133,14 @@ class NestStyleControlPanel:
             valinit=current_values['learning_rate'], valfmt='%.3f'
         )
         self.sliders['learning_rate'].on_changed(self._on_learning_rate_changed)
+
+        # Background Poisson Rate slider (Hz units)
+        ax_bg_rate = plt.axes([0.1, y_positions[4], 0.8, 0.03], figure=self.control_fig)
+        self.sliders['background_rate'] = Slider(
+            ax_bg_rate, 'Background (Hz)', 0.0, 50.0,
+            valinit=current_values['background_rate'], valfmt='%.1f'
+        )
+        self.sliders['background_rate'].on_changed(self._on_background_rate_changed)
 
         # Synapse Display Controls
         self._setup_synapse_controls()
@@ -212,7 +220,8 @@ class NestStyleControlPanel:
             'lateral_inhibition': 1.0,  # Default fallback
             'backward_weight': 10.0,    # Default to 10 pA
             'input_current': 225.0,     # Default to 225 pA
-            'learning_rate': 0.01       # Default fallback
+            'learning_rate': 0.01,      # Default fallback
+            'background_rate': 0.0      # Default to no background noise
         }
 
         try:
@@ -237,9 +246,19 @@ class NestStyleControlPanel:
                         except:
                             pass
 
+                # Get background Poisson rate
+                if hasattr(self.network, 'config') and 'background_rate' in self.network.config:
+                    bg_rate = self.network.config['background_rate']
+                    # Convert from Hz to Hz (already in the right units)
+                    if hasattr(bg_rate, 'value'):  # Brian2 quantity
+                        current_values['background_rate'] = float(bg_rate.value)
+                    else:
+                        current_values['background_rate'] = float(bg_rate)
+
                 print(f"🔧 Current network values: Lat={current_values['lateral_inhibition']:.1f}pA, "
                       f"E→I={current_values['backward_weight']:.0f}pA, "
-                      f"Input={current_values['input_current']:.0f}pA")
+                      f"Input={current_values['input_current']:.0f}pA, "
+                      f"BG={current_values['background_rate']:.1f}Hz")
 
         except Exception as e:
             print(f"⚠️ Could not read current network values: {e}")
@@ -256,6 +275,7 @@ class NestStyleControlPanel:
             self.sliders['backward_weight'].set_val(current_values['backward_weight'])
             self.sliders['input_current'].set_val(current_values['input_current'])
             self.sliders['learning_rate'].set_val(current_values['learning_rate'])
+            self.sliders['background_rate'].set_val(current_values['background_rate'])
             print("✅ Sliders synced to network values")
         except Exception as e:
             print(f"⚠️ Could not sync sliders: {e}")
@@ -412,6 +432,13 @@ class NestStyleControlPanel:
         # This will be applied on next network reset
         self._update_status(f"Learn rate: {val:.3f}")
 
+    def _on_background_rate_changed(self, val):
+        """Handle background rate slider change"""
+        print(f"🔧 Background rate: {val:.1f} Hz")
+        if self.network and hasattr(self.network, 'set_background_rate'):
+            self.network.set_background_rate(val)
+        self._update_status(f"Background: {val:.1f}Hz")
+
     def _on_synapse_display_toggle(self, label):
         """Handle synapse display checkbox toggle"""
         self.show_synapses = not self.show_synapses
@@ -429,7 +456,7 @@ class NestStyleControlPanel:
                 'spike_times': self.gui.current_spike_data['spike_times'],
                 'neuron_ids': self.gui.current_spike_data['neuron_ids']
             }
-            self.gui._update_raster_plot(nest_data)
+            self.gui._update_raster_plot(nest_data, disable_auto_follow=True)
             print("🔧 Refreshed raster plot with synapses")
         # Also refresh if we have any previous results stored
         elif hasattr(self, 'current_results') and self.current_results:
@@ -452,7 +479,7 @@ class NestStyleControlPanel:
                 'spike_times': self.gui.current_spike_data['spike_times'],
                 'neuron_ids': self.gui.current_spike_data['neuron_ids']
             }
-            self.gui._update_raster_plot(nest_data)
+            self.gui._update_raster_plot(nest_data, disable_auto_follow=True)
             print("🔧 Refreshed raster plot with updated threshold")
 
     def _on_auto_follow_toggle(self, label):
@@ -481,7 +508,7 @@ class NestStyleControlPanel:
                 'spike_times': self.gui.current_spike_data['spike_times'],
                 'neuron_ids': self.gui.current_spike_data['neuron_ids']
             }
-            self.gui._update_raster_plot(nest_data)
+            self.gui._update_raster_plot(nest_data, disable_auto_follow=True)
             print("🔧 Refreshed raster plot with inhibitory holes")
 
     def _on_inhibitory_hole_threshold_changed(self, val):
@@ -500,7 +527,7 @@ class NestStyleControlPanel:
                 'spike_times': self.gui.current_spike_data['spike_times'],
                 'neuron_ids': self.gui.current_spike_data['neuron_ids']
             }
-            self.gui._update_raster_plot(nest_data)
+            self.gui._update_raster_plot(nest_data, disable_auto_follow=True)
             print("🔧 Refreshed raster plot with updated inhibitory hole threshold")
 
     def _on_show_analysis_panel(self, event):
