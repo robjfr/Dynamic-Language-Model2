@@ -393,16 +393,17 @@ class NestStyleGUI:
             print(f"🔍 Total lateral inhibitory synapses: {len(pre_neurons)}")
             print(f"🔍 Lateral weight range: {np.min(weights):.6f} - {np.max(weights):.6f}")
 
-            # Find weak lateral connections (below threshold = weaker inhibition = "holes")
-            weak_mask = weights < self.inhibitory_hole_threshold
-            weak_pre = pre_neurons[weak_mask]
-            weak_post = post_neurons[weak_mask]
-            weak_weights = weights[weak_mask]
+            # Find lateral connections above threshold (original implementation: stronger weights shown)
+            # In lateral inhibition context: higher (less negative) weights = relatively weaker inhibition
+            strong_mask = weights > self.inhibitory_hole_threshold
+            strong_pre = pre_neurons[strong_mask]
+            strong_post = post_neurons[strong_mask]
+            strong_weights = weights[strong_mask]
 
-            print(f"🔍 Found {len(weak_pre)} weak lateral connections (holes) below {self.inhibitory_hole_threshold:.3f}")
+            print(f"🔍 Found {len(strong_pre)} lateral connections above {self.inhibitory_hole_threshold:.3f}")
 
-            if len(weak_pre) == 0:
-                print("🔍 No weak lateral connections to display")
+            if len(strong_pre) == 0:
+                print("🔍 No lateral connections above threshold to display")
                 return
 
             # Get current time window
@@ -422,23 +423,23 @@ class NestStyleGUI:
                 print("🔍 No representation neurons spiking in window")
                 return
 
-            # Create mapping of weak lateral connections between spiking neurons
-            weak_connections = {}
-            for pre, post, weight in zip(weak_pre, weak_post, weak_weights):
+            # Create mapping of lateral connections between currently spiking neurons (restore original functionality)
+            lateral_connections = {}
+            for pre, post, weight in zip(strong_pre, strong_post, strong_weights):
                 if pre in repr_spiking and post in repr_spiking and pre != post:
-                    if pre not in weak_connections:
-                        weak_connections[pre] = []
-                    weak_connections[pre].append((post, weight))
+                    if pre not in lateral_connections:
+                        lateral_connections[pre] = []
+                    lateral_connections[pre].append((post, weight))
 
-            print(f"🔍 Weak connections between spiking neurons: {sum(len(v) for v in weak_connections.values())}")
+            print(f"🔍 Lateral connections between spiking neurons: {sum(len(v) for v in lateral_connections.values())}")
 
-            # Draw weak lateral connections in red to highlight "holes" in inhibition
+            # Draw lateral connections between spiking neurons (original implementation)
             drawn_count = 0
-            for pre_neuron, connections in weak_connections.items():
+            for pre_neuron, connections in lateral_connections.items():
                 if pre_neuron not in neuron_to_y:
                     continue
 
-                # Find spike times for pre neuron
+                # Find spike times for pre neuron in current window
                 pre_spikes_mask = (neuron_ids == pre_neuron) & window_mask
                 pre_spike_times = spike_times[pre_spikes_mask]
 
@@ -453,7 +454,7 @@ class NestStyleGUI:
                     if post_neuron not in neuron_to_y:
                         continue
 
-                    # Find spike times for post neuron
+                    # Find spike times for post neuron in current window
                     post_spikes_mask = (neuron_ids == post_neuron) & window_mask
                     post_spike_times = spike_times[post_spikes_mask]
 
@@ -463,27 +464,28 @@ class NestStyleGUI:
                     post_time = post_spike_times[0]  # Use first spike
                     post_y = neuron_to_y[post_neuron]
 
-                    # Check if spikes are within temporal window for interaction
+                    # Check if spikes are within temporal window for lateral interaction
                     time_diff = abs(post_time - pre_time)
                     if time_diff <= self.inhibitory_time_window:
-                        # Draw weak inhibitory connection in red (indicating "hole" in inhibition)
-                        alpha = min(0.7, max(0.2, weight / (self.inhibitory_hole_threshold * 3)))
-                        linewidth = 1.0
+                        # Draw lateral inhibitory connection (original styling)
+                        alpha = max(0.4, 0.7 - min(abs(weight) / 50.0, 0.6))  # Original alpha calculation
+                        linewidth = max(1.2, 1.0 + (abs(weight) / 50.0))  # Original linewidth calculation
+                        color = 'orange' if weight > -20 else 'darkorange'  # Original color scheme
 
                         line = ax.plot([pre_time, post_time], [pre_y, post_y],
-                               color='red', alpha=alpha, linewidth=linewidth,
+                               color=color, alpha=alpha, linewidth=linewidth,
                                linestyle='--',  # Dashed to distinguish from excitatory
                                zorder=2)[0]  # Above regular synapses
                         line._synapse_line = True  # Mark for clearing
 
-                        # Add dot at pre-synaptic origin to show direction (like excitatory synapses)
+                        # Add dot at pre-synaptic origin to show direction
                         dot = ax.plot(pre_time, pre_y, 'o',
                                color='darkred', markersize=4, alpha=alpha+0.2,
                                zorder=3)[0]  # Above line, below spikes
                         dot._synapse_line = True  # Mark for clearing
                         drawn_count += 1
 
-            print(f"🔗 Drew {drawn_count} weak lateral inhibitory connections (holes)")
+            print(f"🔗 Drew {drawn_count} lateral inhibitory connections between spiking neurons")
 
         except Exception as e:
             print(f"⚠️ Error drawing inhibitory holes: {e}")

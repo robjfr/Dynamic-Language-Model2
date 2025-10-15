@@ -376,7 +376,7 @@ class HRRNetwork:
         self.lateral_inhibitory_synapses.rho = 10*Hz  # Target firing rate for depression baseline
         self.lateral_inhibitory_synapses.activity_threshold = self.config['activity_threshold']  # Same as excitatory
         #self.lateral_inhibitory_synapses.w = 0.015  # Higher baseline for better hole contrast (15 pA)
-        self.lateral_inhibitory_synapses.w = 0.020  # Higher baseline with boosted input drive (20 pA)
+        self.lateral_inhibitory_synapses.w = 0.060 # Trying to find how much lateral inhibtion to chain sequence
 
         print(f"   🔗 {total_synapses} forward synapses (competitive multi-delay STDP)")
         print(f"   🔗 {len(self.backward_synapses)} backward synapses (static E->I)")
@@ -488,7 +488,7 @@ class HRRNetwork:
             self.input_group,
             self.representation_neurons,
             #on_pre='I_syn_post += 0.225*nA'  # 400 pA input current to drive targeted neurons
-            on_pre='I_syn_post += 3.0*nA'  # Boosted for higher baseline inhibition
+            on_pre='I_syn_post += 5.0*nA'  # Boosted for higher baseline inhibition
         )
 
         # Connect each spike generator to its corresponding representation neuron
