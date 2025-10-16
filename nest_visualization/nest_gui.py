@@ -395,12 +395,27 @@ class NestStyleGUI:
 
             # Find lateral connections above threshold (original implementation: stronger weights shown)
             # In lateral inhibition context: higher (less negative) weights = relatively weaker inhibition
-            strong_mask = weights > self.inhibitory_hole_threshold
+			# Swapped sign around again, < means "weak_mask", displays synapses weaker than threshold
+            strong_mask = weights < self.inhibitory_hole_threshold
             strong_pre = pre_neurons[strong_mask]
             strong_post = post_neurons[strong_mask]
             strong_weights = weights[strong_mask]
 
             print(f"🔍 Found {len(strong_pre)} lateral connections above {self.inhibitory_hole_threshold:.3f}")
+
+            # DEBUG: Show weight statistics
+            print(f"🔍 All lateral weights: min={weights.min():.4f}, max={weights.max():.4f}, mean={weights.mean():.4f}")
+            if len(strong_weights) > 0:
+                print(f"🔍 Above threshold weights: min={strong_weights.min():.4f}, max={strong_weights.max():.4f}, mean={strong_weights.mean():.4f}")
+            else:
+                print(f"🔍 Above threshold weights: (none found)")
+
+            # DEBUG: Show first few connections above threshold
+            if len(strong_pre) > 0:
+                sample_size = min(5, len(strong_pre))
+                print(f"🔍 First {sample_size} connections above threshold:")
+                for i in range(sample_size):
+                    print(f"  {strong_pre[i]} → {strong_post[i]}: {strong_weights[i]:.4f}")
 
             if len(strong_pre) == 0:
                 print("🔍 No lateral connections above threshold to display")
@@ -425,13 +440,17 @@ class NestStyleGUI:
 
             # Create mapping of lateral connections between currently spiking neurons (restore original functionality)
             lateral_connections = {}
+            filtered_count = 0
             for pre, post, weight in zip(strong_pre, strong_post, strong_weights):
                 if pre in repr_spiking and post in repr_spiking and pre != post:
                     if pre not in lateral_connections:
                         lateral_connections[pre] = []
                     lateral_connections[pre].append((post, weight))
+                else:
+                    filtered_count += 1
 
             print(f"🔍 Lateral connections between spiking neurons: {sum(len(v) for v in lateral_connections.values())}")
+            print(f"🔍 Filtered out {filtered_count} connections (neurons not spiking or self-connections)")
 
             # Draw lateral connections between spiking neurons (original implementation)
             drawn_count = 0
@@ -467,6 +486,9 @@ class NestStyleGUI:
                     # Check if spikes are within temporal window for lateral interaction
                     time_diff = abs(post_time - pre_time)
                     if time_diff <= self.inhibitory_time_window:
+                        # DEBUG: Show what's being drawn
+                        print(f"🎨 Drawing synapse: {pre_neuron}→{post_neuron}, weight={weight:.4f}, time_diff={time_diff:.1f}ms")
+
                         # Draw lateral inhibitory connection (original styling)
                         alpha = max(0.4, 0.7 - min(abs(weight) / 50.0, 0.6))  # Original alpha calculation
                         linewidth = max(1.2, 1.0 + (abs(weight) / 50.0))  # Original linewidth calculation

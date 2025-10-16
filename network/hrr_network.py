@@ -629,3 +629,88 @@ class HRRNetwork:
         self._create_universal_synapses()
         self._setup_monitoring()
         print("✅ Network reset complete")
+
+    def save_weights(self, filepath):
+        """Save network weights to file"""
+        import pickle
+
+        print(f"💾 Saving network weights to {filepath}...")
+
+        weights_data = {
+            'config': self.config,
+            'simulation_time': float(self.simulation_time / ms),
+            'lateral_inhibitory': {
+                'i': self.lateral_inhibitory_synapses.i[:],
+                'j': self.lateral_inhibitory_synapses.j[:],
+                'w': self.lateral_inhibitory_synapses.w[:]
+            },
+            'backward': {
+                'i': self.backward_synapses.i[:],
+                'j': self.backward_synapses.j[:],
+                'w': self.backward_synapses.w[:]
+            },
+            'global_inhibitory': {
+                'i': self.global_inhibitory_synapses.i[:],
+                'j': self.global_inhibitory_synapses.j[:],
+                'w': self.global_inhibitory_synapses.w[:]
+            }
+        }
+
+        # Save forward synapses (multiple delay groups)
+        weights_data['forward_synapses'] = []
+        for idx, syn in enumerate(self.forward_synapses):
+            if len(syn) > 0:
+                weights_data['forward_synapses'].append({
+                    'delay_idx': idx,
+                    'i': syn.i[:],
+                    'j': syn.j[:],
+                    'w': syn.w[:]
+                })
+
+        with open(filepath, 'wb') as f:
+            pickle.dump(weights_data, f)
+
+        print(f"✅ Saved weights:")
+        print(f"   📊 Lateral inhibitory: {len(weights_data['lateral_inhibitory']['w'])} connections")
+        print(f"   📊 Backward: {len(weights_data['backward']['w'])} connections")
+        print(f"   📊 Global inhibitory: {len(weights_data['global_inhibitory']['w'])} connections")
+        print(f"   📊 Forward synapse groups: {len(weights_data['forward_synapses'])}")
+        print(f"   🕐 Simulation time: {weights_data['simulation_time']:.1f} ms")
+
+    def load_weights(self, filepath):
+        """Load network weights from file"""
+        import pickle
+
+        print(f"📂 Loading network weights from {filepath}...")
+
+        with open(filepath, 'rb') as f:
+            weights_data = pickle.load(f)
+
+        # Restore lateral inhibitory weights
+        lateral_w = weights_data['lateral_inhibitory']['w']
+        print(f"   🔍 Loaded lateral weights: min={np.min(lateral_w):.6f}, max={np.max(lateral_w):.6f}, mean={np.mean(lateral_w):.6f}")
+        self.lateral_inhibitory_synapses.w[:] = lateral_w
+        print(f"   🔍 After assignment: min={np.min(self.lateral_inhibitory_synapses.w[:]):.6f}, max={np.max(self.lateral_inhibitory_synapses.w[:]):.6f}")
+
+        # Restore backward weights
+        backward_w = weights_data['backward']['w']
+        self.backward_synapses.w[:] = backward_w
+
+        # Restore global inhibitory weights
+        global_w = weights_data['global_inhibitory']['w']
+        self.global_inhibitory_synapses.w[:] = global_w
+
+        # Restore forward synapse weights
+        for syn_data in weights_data['forward_synapses']:
+            delay_idx = syn_data['delay_idx']
+            if delay_idx < len(self.forward_synapses):
+                syn_w = syn_data['w']
+                print(f"   🔍 Loading forward synapse group {delay_idx}: min={np.min(syn_w):.6f}, max={np.max(syn_w):.6f}")
+                self.forward_synapses[delay_idx].w[:] = syn_w
+
+        print(f"✅ Loaded weights:")
+        print(f"   📊 Lateral inhibitory: {len(lateral_w)} connections")
+        print(f"   📊 Backward: {len(backward_w)} connections")
+        print(f"   📊 Global inhibitory: {len(global_w)} connections")
+        print(f"   📊 Forward synapse groups: {len(weights_data['forward_synapses'])}")
+        print(f"   🕐 Original simulation time: {weights_data['simulation_time']:.1f} ms")

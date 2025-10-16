@@ -7,6 +7,198 @@ import matplotlib.pyplot as plt
 from matplotlib.widgets import Button, TextBox, Slider, CheckButtons
 import numpy as np
 import os
+import glob
+import time
+
+
+class MatplotlibFileDialog:
+    """Custom file dialog using matplotlib widgets"""
+
+    def __init__(self, title="File Dialog", dialog_type="save", directory=".", file_extension=".pkl"):
+        self.title = title
+        self.dialog_type = dialog_type  # "save" or "load"
+        self.directory = directory
+        self.file_extension = file_extension
+        self.selected_file = None
+        self.custom_filename = ""
+        self.dialog_open = False
+
+    def show_dialog(self):
+        """Show the file dialog and return selected filename"""
+        self.dialog_open = True
+
+        # Create dialog window
+        self.fig, self.ax = plt.subplots(figsize=(8, 6))
+        self.fig.suptitle(self.title, fontsize=14, fontweight='bold')
+
+        # Get available files
+        if self.dialog_type == "load":
+            pattern = os.path.join(self.directory, f"*{self.file_extension}")
+            files = glob.glob(pattern)
+            self.file_list = [os.path.basename(f) for f in files]
+            self.file_list.sort(reverse=True)  # Most recent first
+        else:
+            # For save dialog, also get existing files to show as reference
+            pattern = os.path.join(self.directory, f"*{self.file_extension}")
+            files = glob.glob(pattern)
+            self.file_list = [os.path.basename(f) for f in files]
+            self.file_list.sort(reverse=True)
+
+        # Setup dialog layout
+        self._setup_dialog_layout()
+
+        # Show dialog with timeout to prevent hanging
+        plt.show(block=False)
+
+        # Wait for user selection with timeout
+        timeout = 30  # 30 second timeout
+        start_time = time.time()
+
+        while self.selected_file is None and (time.time() - start_time) < timeout:
+            plt.pause(0.1)  # Process events
+            if not plt.fignum_exists(self.fig.number):
+                break  # Dialog was closed
+
+        # Close figure if still open (now safe because we're outside the event loop)
+        # But only if it wasn't already closed (e.g., by Cancel button)
+        if plt.fignum_exists(self.fig.number):
+            plt.close(self.fig)
+
+        if self.selected_file is None and (time.time() - start_time) >= timeout:
+            print("⚠️  Dialog timed out after 30 seconds")
+
+        # Return None if cancelled (empty string means cancel)
+        if self.selected_file == "" or self.selected_file is None:
+            return None
+
+        return self.selected_file
+
+    def _setup_dialog_layout(self):
+        """Setup the dialog layout with buttons and text fields"""
+        self.ax.clear()
+        self.ax.set_xlim(0, 10)
+        self.ax.set_ylim(0, 10)
+        self.ax.axis('off')
+
+        current_y = 9
+
+        # Directory info
+        abs_dir = os.path.abspath(self.directory)
+        self.ax.text(0.5, current_y, f"Directory: {abs_dir}",
+                    transform=self.ax.transAxes, ha='left', fontsize=10)
+        current_y -= 0.8
+
+        if self.dialog_type == "save":
+            # Save dialog
+            self.ax.text(0.05, current_y, "Enter filename:",
+                        transform=self.ax.transAxes, fontsize=12, fontweight='bold')
+            current_y -= 1.0
+
+            # Text input for filename
+            ax_text = plt.axes([0.1, current_y/10, 0.6, 0.8/10])
+            self.text_input = TextBox(ax_text, '', initial=self.custom_filename)
+            self.text_input.on_submit(self._on_text_submit)
+            current_y -= 1.5
+
+            # Show recent files for reference
+            if self.file_list:
+                self.ax.text(0.05, current_y, "Recent files (click to use as template):",
+                            transform=self.ax.transAxes, fontsize=10)
+                current_y -= 0.6
+
+                for i, filename in enumerate(self.file_list[:5]):  # Show last 5
+                    button_y = (current_y - i * 0.6) / 10
+                    ax_btn = plt.axes([0.1, button_y, 0.6, 0.4/10])
+                    btn = Button(ax_btn, filename)
+                    btn.on_clicked(lambda event, name=filename: self._on_file_template_click(name))
+                    current_y -= 0.6
+
+        else:
+            # Load dialog
+            if not self.file_list:
+                self.ax.text(0.5, 0.5, "No saved weight files found!",
+                            transform=self.ax.transAxes, ha='center', fontsize=12, color='red')
+            else:
+                self.ax.text(0.05, current_y, "Click a filename to load:",
+                            transform=self.ax.transAxes, fontsize=12, fontweight='bold')
+                current_y -= 1.0
+
+                for i, filename in enumerate(self.file_list):
+                    if current_y < 1.5:  # Don't go too low
+                        break
+                    button_y = (current_y - i * 0.8) / 10
+                    ax_btn = plt.axes([0.1, button_y, 0.7, 0.6/10])
+                    btn = Button(ax_btn, filename)
+                    btn.on_clicked(lambda event, name=filename: self._on_file_select(name))
+                    current_y -= 0.8
+
+        # Control buttons
+        ax_save = plt.axes([0.1, 0.05, 0.15, 0.08])
+        ax_cancel = plt.axes([0.3, 0.05, 0.15, 0.08])
+
+        if self.dialog_type == "save":
+            self.save_btn = Button(ax_save, 'Save')
+            self.save_btn.on_clicked(self._on_save_click)
+        else:
+            self.save_btn = Button(ax_save, 'Load')
+            self.save_btn.on_clicked(self._on_load_click)
+
+        self.cancel_btn = Button(ax_cancel, 'Cancel')
+        self.cancel_btn.on_clicked(self._on_cancel_click)
+
+        plt.tight_layout()
+
+    def _on_text_submit(self, text):
+        """Handle text input submission"""
+        self.custom_filename = text.strip()
+
+    def _on_file_template_click(self, filename):
+        """Use existing filename as template"""
+        # Remove extension and timestamp, keep descriptive part
+        base_name = filename.replace(self.file_extension, '')
+        # Try to extract descriptive part (before timestamp)
+        parts = base_name.split('_')
+        if len(parts) > 2:
+            template = '_'.join(parts[:-1])  # Remove timestamp
+        else:
+            template = base_name
+        self.text_input.set_val(template)
+
+    def _on_file_select(self, filename):
+        """Handle file selection for loading"""
+        print(f"   🔍 File button clicked: {filename}")
+        self.selected_file = filename
+        # Don't close here - let the event loop exit naturally
+
+    def _on_save_click(self, event):
+        """Handle save button click"""
+        filename = self.text_input.text.strip()
+        if not filename:
+            # Generate auto filename if empty
+            timestamp = int(time.time())
+            filename = f"network_weights_{timestamp}"
+
+        # Ensure proper extension
+        if not filename.endswith(self.file_extension):
+            filename += self.file_extension
+
+        self.selected_file = filename
+        # Don't close here - let the event loop exit naturally
+
+    def _on_load_click(self, event):
+        """Handle load button click (for when no file selected yet)"""
+        if self.file_list:
+            # Load most recent if no selection made
+            self.selected_file = self.file_list[0]
+            # Don't close here - let the event loop exit naturally
+
+    def _on_cancel_click(self, event):
+        """Handle cancel button click"""
+        # Set to empty string to signal cancellation and exit loop
+        self.selected_file = ""
+        # Close the figure immediately to prevent it being closed twice
+        if plt.fignum_exists(self.fig.number):
+            plt.close(self.fig)
 
 
 class NestStyleControlPanel:
@@ -55,30 +247,35 @@ class NestStyleControlPanel:
         self.control_ax.axis('off')
 
         # Title
-        self.control_ax.text(0.5, 0.98, 'BRIAN2 HRR NETWORK CONTROLS',
-                            ha='center', va='top', fontsize=12, fontweight='bold',
-                            transform=self.control_ax.transAxes)
+        #self.control_ax.text(0.5, 0.98, 'BRIAN2 HRR NETWORK CONTROLS',
+        #                    ha='center', va='top', fontsize=12, fontweight='bold',
+        #                    transform=self.control_ax.transAxes)
 
     def _setup_simulation_controls(self):
         """Setup simulation control buttons and inputs (NEST-style)"""
 
         # Word input textbox
-        ax_word = plt.axes([0.1, 0.88, 0.8, 0.04], figure=self.control_fig)
-        self.textboxes['word'] = TextBox(ax_word, 'Word: ', initial=self.current_word)
+        #ax_word = plt.axes([0.1, 0.95, 0.8, 0.04], figure=self.control_fig)
+        ax_word = plt.axes([0.15, 0.95, 0.8, 0.04], figure=self.control_fig)
+        #self.textboxes['word'] = TextBox(ax_word, 'Word: ', initial=self.current_word)
+        self.textboxes['word'] = TextBox(ax_word, 'Seq: ', initial=self.current_word)
         self.textboxes['word'].on_submit(self._on_word_changed)
 
         # Run Trial button
-        ax_run = plt.axes([0.1, 0.82, 0.35, 0.04], figure=self.control_fig)
+        #ax_run = plt.axes([0.1, 0.82, 0.35, 0.04], figure=self.control_fig)
+        ax_run = plt.axes([0.1, 0.90, 0.35, 0.04], figure=self.control_fig)
         self.buttons['run_trial'] = Button(ax_run, 'Run Trial', color='lightgreen')
         self.buttons['run_trial'].on_clicked(self._on_run_trial)
 
         # Reset Network button
-        ax_reset = plt.axes([0.55, 0.82, 0.35, 0.04], figure=self.control_fig)
+        #ax_reset = plt.axes([0.55, 0.82, 0.35, 0.04], figure=self.control_fig)
+        ax_reset = plt.axes([0.55, 0.90, 0.35, 0.04], figure=self.control_fig)
         self.buttons['reset_network'] = Button(ax_reset, 'Reset Network', color='lightcoral')
         self.buttons['reset_network'].on_clicked(self._on_reset_network)
 
         # Status display
-        ax_status = plt.axes([0.1, 0.76, 0.8, 0.04], figure=self.control_fig)
+        #ax_status = plt.axes([0.1, 0.76, 0.8, 0.04], figure=self.control_fig)
+        ax_status = plt.axes([0.1, 0.85, 0.8, 0.04], figure=self.control_fig)
         ax_status.axis('off')
         self.status_text = ax_status.text(
             0.5, 0.5, 'Status: Ready',
@@ -93,17 +290,19 @@ class NestStyleControlPanel:
         """Setup parameter control sliders (NEST-style)"""
 
         # Parameter title
-        self.control_ax.text(0.5, 0.70, 'Network Parameters',
+        self.control_ax.text(0.5, 0.94, 'Network Parameters',
                             ha='center', va='center', fontsize=11, fontweight='bold',
                             transform=self.control_ax.transAxes)
 
-        y_positions = [0.64, 0.58, 0.52, 0.46, 0.40]  # NEST-style spacing
+        #y_positions = [0.64, 0.58, 0.52, 0.46, 0.40]  # NEST-style spacing
+        y_positions = [0.80, 0.76, 0.72, 0.68, 0.64]  # NEST-style spacing
 
         # Get current network values for accurate slider initialization
         current_values = self._get_current_network_values()
 
         # Lateral Inhibition slider (pA units)
-        ax_lat_inh = plt.axes([0.1, y_positions[0], 0.8, 0.03], figure=self.control_fig)
+        #ax_lat_inh = plt.axes([0.1, y_positions[0], 0.8, 0.03], figure=self.control_fig)
+        ax_lat_inh = plt.axes([0.3, y_positions[0], 0.6, 0.03], figure=self.control_fig)
         self.sliders['lateral_inhibition'] = Slider(
             ax_lat_inh, 'Lat. Inhib. (pA)', 0.1, 10.0,
             valinit=current_values['lateral_inhibition'], valfmt='%.1f'
@@ -111,7 +310,8 @@ class NestStyleControlPanel:
         self.sliders['lateral_inhibition'].on_changed(self._on_lateral_inhibition_changed)
 
         # Backward Weight slider (pA units)
-        ax_back_w = plt.axes([0.1, y_positions[1], 0.8, 0.03], figure=self.control_fig)
+        #ax_back_w = plt.axes([0.1, y_positions[1], 0.8, 0.03], figure=self.control_fig)
+        ax_back_w = plt.axes([0.3, y_positions[1], 0.6, 0.03], figure=self.control_fig)
         self.sliders['backward_weight'] = Slider(
             ax_back_w, 'E→I Weight (pA)', 1.0, 500.0,
             valinit=current_values['backward_weight'], valfmt='%.0f'
@@ -119,7 +319,8 @@ class NestStyleControlPanel:
         self.sliders['backward_weight'].on_changed(self._on_backward_weight_changed)
 
         # Input Current slider (pA units)
-        ax_input_i = plt.axes([0.1, y_positions[2], 0.8, 0.03], figure=self.control_fig)
+        #ax_input_i = plt.axes([0.1, y_positions[2], 0.8, 0.03], figure=self.control_fig)
+        ax_input_i = plt.axes([0.3, y_positions[2], 0.6, 0.03], figure=self.control_fig)
         self.sliders['input_current'] = Slider(
             ax_input_i, 'Input Curr. (pA)', 100, 2000,
             valinit=current_values['input_current'], valfmt='%.0f'
@@ -127,7 +328,8 @@ class NestStyleControlPanel:
         self.sliders['input_current'].on_changed(self._on_input_current_changed)
 
         # Learning Rate slider
-        ax_learn_rate = plt.axes([0.1, y_positions[3], 0.8, 0.03], figure=self.control_fig)
+        #ax_learn_rate = plt.axes([0.1, y_positions[3], 0.8, 0.03], figure=self.control_fig)
+        ax_learn_rate = plt.axes([0.3, y_positions[3], 0.6, 0.03], figure=self.control_fig)
         self.sliders['learning_rate'] = Slider(
             ax_learn_rate, 'Learn Rate', 0.001, 0.1,
             valinit=current_values['learning_rate'], valfmt='%.3f'
@@ -135,7 +337,8 @@ class NestStyleControlPanel:
         self.sliders['learning_rate'].on_changed(self._on_learning_rate_changed)
 
         # Background Poisson Rate slider (Hz units)
-        ax_bg_rate = plt.axes([0.1, y_positions[4], 0.8, 0.03], figure=self.control_fig)
+        #ax_bg_rate = plt.axes([0.1, y_positions[4], 0.8, 0.03], figure=self.control_fig)
+        ax_bg_rate = plt.axes([0.3, y_positions[4], 0.6, 0.03], figure=self.control_fig)
         self.sliders['background_rate'] = Slider(
             ax_bg_rate, 'Background (Hz)', 0.0, 50.0,
             valinit=current_values['background_rate'], valfmt='%.1f'
@@ -150,26 +353,39 @@ class NestStyleControlPanel:
     def _setup_synapse_controls(self):
         """Setup synapse display controls"""
         # Synapse display title
-        self.control_ax.text(0.5, 0.38, 'Synapse Display',
+        #self.control_ax.text(0.5, 0.38, 'Synapse Display',
+        self.control_ax.text(0.5, 0.62, 'Synapse Display',
                             ha='center', va='center', fontsize=11, fontweight='bold',
                             transform=self.control_ax.transAxes)
 
         # Show synapses checkbox
-        ax_synapse_check = plt.axes([0.1, 0.32, 0.8, 0.04], figure=self.control_fig)
+        #ax_synapse_check = plt.axes([0.1, 0.32, 0.8, 0.04], figure=self.control_fig)
+        ax_synapse_check = plt.axes([0.1, 0.52, 0.8, 0.04], figure=self.control_fig)
         from matplotlib.widgets import CheckButtons
         self.synapse_checkbox = CheckButtons(ax_synapse_check, ['Show Synapses'], [False])
         self.synapse_checkbox.on_clicked(self._on_synapse_display_toggle)
 
         # Synapse weight threshold slider
-        ax_synapse_thresh = plt.axes([0.1, 0.26, 0.8, 0.03], figure=self.control_fig)
+        #ax_synapse_thresh = plt.axes([0.1, 0.26, 0.8, 0.03], figure=self.control_fig)
+        ax_synapse_thresh = plt.axes([0.4, 0.48, 0.5, 0.03], figure=self.control_fig)
         self.sliders['synapse_threshold'] = Slider(
             ax_synapse_thresh, 'Weight Thresh (pA)', 0.01, 100.0,
             valinit=1.0, valfmt='%.1f'
         )
         self.sliders['synapse_threshold'].on_changed(self._on_synapse_threshold_changed)
 
+        # Time window size slider
+        #ax_time_window = plt.axes([0.1, 0.23, 0.8, 0.03], figure=self.control_fig)
+        ax_time_window = plt.axes([0.4, 0.44, 0.5, 0.03], figure=self.control_fig)
+        self.sliders['time_window_size'] = Slider(
+            ax_time_window, 'Time Window (ms)', 50.0, 2000.0,
+            valinit=300.0, valfmt='%.0f'
+        )
+        self.sliders['time_window_size'].on_changed(self._on_time_window_size_changed)
+
         # Auto-follow latest spikes checkbox
-        ax_auto_follow = plt.axes([0.1, 0.20, 0.8, 0.04], figure=self.control_fig)
+        #ax_auto_follow = plt.axes([0.1, 0.20, 0.8, 0.04], figure=self.control_fig)
+        ax_auto_follow = plt.axes([0.1, 0.40, 0.8, 0.04], figure=self.control_fig)
         self.auto_follow_checkbox = CheckButtons(ax_auto_follow, ['Auto Follow Latest'], [True])
         self.auto_follow_checkbox.on_clicked(self._on_auto_follow_toggle)
 
@@ -185,18 +401,21 @@ class NestStyleControlPanel:
         self.auto_follow_latest = True
         self.show_inhibitory_holes = False
         self.inhibitory_hole_threshold = 0.003  # Default threshold
+        self.time_window_size = 300.0  # ms
 
         print("✅ Synapse display controls setup")
 
     def _setup_inhibitory_holes_controls(self):
         """Setup inhibitory holes display controls"""
         # Show inhibitory holes checkbox
-        ax_inhib_holes_check = plt.axes([0.1, 0.14, 0.8, 0.04], figure=self.control_fig)
+        #ax_inhib_holes_check = plt.axes([0.1, 0.14, 0.8, 0.04], figure=self.control_fig)
+        ax_inhib_holes_check = plt.axes([0.1, 0.37, 0.8, 0.04], figure=self.control_fig)
         self.inhibitory_holes_checkbox = CheckButtons(ax_inhib_holes_check, ['Show Inhibitory Holes'], [False])
         self.inhibitory_holes_checkbox.on_clicked(self._on_inhibitory_holes_display_toggle)
 
         # Inhibitory holes threshold slider
-        ax_inhib_holes_thresh = plt.axes([0.1, 0.08, 0.8, 0.03], figure=self.control_fig)
+        #ax_inhib_holes_thresh = plt.axes([0.1, 0.08, 0.8, 0.03], figure=self.control_fig)
+        ax_inhib_holes_thresh = plt.axes([0.3, 0.34, 0.6, 0.03], figure=self.control_fig)
         self.sliders['inhibitory_hole_threshold'] = Slider(
             ax_inhib_holes_thresh, 'Inhib Hole Thresh', 0.0, 0.15,
             valinit=0.003, valfmt='%.4f'
@@ -208,9 +427,19 @@ class NestStyleControlPanel:
     def _setup_analysis_controls(self):
         """Setup letter pair analysis controls"""
         # Letter Pair Analysis button
-        ax_analysis = plt.axes([0.1, 0.02, 0.8, 0.04], figure=self.control_fig)
+        #ax_analysis = plt.axes([0.1, 0.02, 0.8, 0.04], figure=self.control_fig)
+        ax_analysis = plt.axes([0.1, 0.30, 0.8, 0.04], figure=self.control_fig)
         self.buttons['analysis'] = Button(ax_analysis, 'Letter Pair Analysis', color='lightblue')
         self.buttons['analysis'].on_clicked(self._on_show_analysis_panel)
+
+        # Save/Load Weights buttons
+        ax_save_weights = plt.axes([0.1, 0.26, 0.38, 0.03], figure=self.control_fig)
+        self.buttons['save_weights'] = Button(ax_save_weights, 'Save Weights')
+        self.buttons['save_weights'].on_clicked(self._on_save_weights)
+
+        ax_load_weights = plt.axes([0.52, 0.26, 0.38, 0.03], figure=self.control_fig)
+        self.buttons['load_weights'] = Button(ax_load_weights, 'Load Weights')
+        self.buttons['load_weights'].on_clicked(self._on_load_weights)
 
         print("✅ Analysis controls setup")
 
@@ -514,7 +743,8 @@ class NestStyleControlPanel:
     def _on_inhibitory_hole_threshold_changed(self, val):
         """Handle inhibitory hole threshold slider change"""
         self.inhibitory_hole_threshold = val
-        print(f"🔧 Inhibitory hole threshold: {val:.4f}")
+        print(f"\n🔧 ===== INHIBITORY HOLE THRESHOLD CHANGED ===== ")
+        print(f"🔧 New threshold: {val:.4f}")
         self._update_status(f"Inhib thresh: {val:.4f}")
 
         # Update GUI threshold
@@ -522,6 +752,7 @@ class NestStyleControlPanel:
 
         # Refresh display if inhibitory holes are shown
         if self.show_inhibitory_holes and hasattr(self.gui, 'current_spike_data') and self.gui.current_spike_data:
+            print(f"🔧 Inhibitory holes are enabled - refreshing display...")
             # Convert current spike data to the format expected by _update_raster_plot
             nest_data = {
                 'spike_times': self.gui.current_spike_data['spike_times'],
@@ -529,6 +760,24 @@ class NestStyleControlPanel:
             }
             self.gui._update_raster_view()
             print("🔧 Refreshed raster view with updated inhibitory hole threshold")
+            print("🔧 ============================================= \n")
+        else:
+            print(f"🔧 Inhibitory holes disabled or no spike data - skipping refresh")
+            print("🔧 ============================================= \n")
+
+    def _on_time_window_size_changed(self, val):
+        """Handle time window size slider change"""
+        self.time_window_size = val
+        print(f"🔧 Time window size: {val:.0f}ms")
+        self._update_status(f"Time window: {val:.0f}ms")
+
+        # Update GUI time window size
+        self.gui.time_window_size = val
+
+        # Refresh display with new time window
+        if hasattr(self.gui, 'current_spike_data') and self.gui.current_spike_data:
+            self.gui._update_raster_view()
+            print("🔧 Refreshed raster view with new time window size")
 
     def _on_show_analysis_panel(self, event):
         """Handle letter pair analysis button click"""
@@ -540,6 +789,129 @@ class NestStyleControlPanel:
                 print("❌ No letter pair analysis method available in GUI")
         except Exception as e:
             print(f"❌ Error showing letter pair analysis: {e}")
+            import traceback
+            traceback.print_exc()
+
+    def _on_save_weights(self, event):
+        """Handle save weights button click"""
+        print("💾 Save Weights button clicked...")
+        try:
+            # Create dialog for filename
+            dialog = MatplotlibFileDialog(
+                title="Save Weights As...",
+                dialog_type="save",
+                directory=".",
+                file_extension=".pkl"
+            )
+
+            selected_filename = dialog.show_dialog()
+
+            if not selected_filename:
+                print("❌ Save cancelled by user")
+                return
+
+            # Ensure .pkl extension
+            if not selected_filename.endswith('.pkl'):
+                selected_filename += '.pkl'
+
+            # Save weights
+            self.network.save_weights(selected_filename)
+            self._update_status(f"Saved: {os.path.basename(selected_filename)}")
+            print(f"✅ Weights saved to {selected_filename}")
+
+        except Exception as e:
+            error_msg = f"Save failed: {str(e)}"
+            self._update_status(error_msg)
+            print(f"❌ {error_msg}")
+            import traceback
+            traceback.print_exc()
+
+    def _on_load_weights(self, event):
+        """Handle load weights button click"""
+        print("📂 Load Weights button clicked...")
+        try:
+            # Create dialog for file selection
+            dialog = MatplotlibFileDialog(
+                title="Load Weights From...",
+                dialog_type="load",
+                directory=".",
+                file_extension=".pkl"
+            )
+
+            selected_filename = dialog.show_dialog()
+
+            if not selected_filename:
+                print("❌ No file selected")
+                return
+
+            # Load weights
+            self.network.load_weights(selected_filename)
+            self._update_status(f"Loaded: {os.path.basename(selected_filename)}")
+            print(f"✅ Weights loaded from {selected_filename}")
+
+            # Update weight histograms directly
+            if self.gui:
+                print("🔄 Updating weight histograms...")
+                print(f"   🔍 Available axes: {list(self.gui.axes.keys())}")
+                try:
+                    # Update excitatory weights - MATCH THE TRIAL DISPLAY EXACTLY
+                    ax_exc = self.gui.axes.get('excitatory_weights')
+                    print(f"   🔍 Got excitatory axis: {ax_exc}")
+                    if ax_exc:
+                        ax_exc.clear()
+                        exc_weights = self.network.main_forward_synapses.w[:]
+                        print(f"   📊 Plotting excitatory weights: min={exc_weights.min():.6f}, max={exc_weights.max():.6f}, mean={exc_weights.mean():.6f}, count={len(exc_weights)}")
+
+                        # Use same style as trial display
+                        n, bins, patches = ax_exc.hist(exc_weights, bins=100, alpha=0.7, color='lightgreen', edgecolor='black')
+                        ax_exc.set_yscale('log')  # CRITICAL: Use log scale like trial display
+
+                        mean_weight = exc_weights.mean()
+                        std_weight = exc_weights.std()
+                        min_weight = exc_weights.min()
+                        max_weight = exc_weights.max()
+
+                        ax_exc.set_title(f'Excitatory Weights\n(μ={mean_weight:.4f}, σ={std_weight:.4f})')
+                        ax_exc.set_xlabel('Weight (nS)')
+                        ax_exc.set_ylabel('Count (log scale)')
+                        ax_exc.grid(True, alpha=0.3, which='both')
+                        print(f"   📊 Excitatory histogram: 100 bins, log scale, range=[{min_weight:.6f}, {max_weight:.6f}]")
+
+                    # Update inhibitory weights - MATCH THE TRIAL DISPLAY EXACTLY
+                    ax_inh = self.gui.axes.get('inhibitory_weights')
+                    if ax_inh:
+                        ax_inh.clear()
+                        inh_weights = self.network.lateral_inhibitory_synapses.w[:]
+                        print(f"   📊 Plotting inhibitory weights: min={inh_weights.min():.6f}, max={inh_weights.max():.6f}, mean={inh_weights.mean():.6f}, count={len(inh_weights)}")
+
+                        # Use same style as trial display
+                        n, bins, patches = ax_inh.hist(inh_weights, bins=100, alpha=0.7, color='skyblue', edgecolor='black')
+                        ax_inh.set_yscale('log')  # CRITICAL: Use log scale like trial display
+
+                        mean_weight = inh_weights.mean()
+                        std_weight = inh_weights.std()
+                        min_weight = inh_weights.min()
+                        max_weight = inh_weights.max()
+
+                        ax_inh.set_title(f'Inhibitory Weights\n(μ={mean_weight:.4f}, σ={std_weight:.4f})')
+                        ax_inh.set_xlabel('Weight (nS)')
+                        ax_inh.set_ylabel('Count (log scale)')
+                        ax_inh.grid(True, alpha=0.3, which='both')
+                        print(f"   📊 Inhibitory histogram: 100 bins, log scale, range=[{min_weight:.6f}, {max_weight:.6f}]")
+
+                    # Force complete redraw
+                    self.gui.fig.canvas.draw()
+                    self.gui.fig.canvas.flush_events()
+                    print("✅ Weight histograms updated and redrawn")
+                except Exception as e:
+                    print(f"⚠️  Could not update weight plots: {e}")
+                    import traceback
+                    traceback.print_exc()
+
+        except Exception as e:
+            error_msg = f"Load failed: {str(e)}"
+            self._update_status(error_msg)
+            print(f"❌ {error_msg}")
             import traceback
             traceback.print_exc()
 
