@@ -26,6 +26,7 @@ class MatplotlibFileDialog:
     def show_dialog(self):
         """Show the file dialog and return selected filename"""
         self.dialog_open = True
+        self.selected_file = None  # CRITICAL: Reset selection at start of each dialog
 
         # Create dialog window
         self.fig, self.ax = plt.subplots(figsize=(8, 6))
@@ -123,6 +124,8 @@ class MatplotlibFileDialog:
                             transform=self.ax.transAxes, fontsize=12, fontweight='bold')
                 current_y -= 1.0
 
+                # Store button references to keep them alive
+                self.file_buttons = []
                 for i, filename in enumerate(self.file_list):
                     if current_y < 1.5:  # Don't go too low
                         break
@@ -130,6 +133,7 @@ class MatplotlibFileDialog:
                     ax_btn = plt.axes([0.1, button_y, 0.7, 0.6/10])
                     btn = Button(ax_btn, filename)
                     btn.on_clicked(lambda event, name=filename: self._on_file_select(name))
+                    self.file_buttons.append(btn)  # CRITICAL: Keep reference alive
                     current_y -= 0.8
 
         # Control buttons
@@ -214,6 +218,7 @@ class NestStyleControlPanel:
         # Current parameters
         self.current_word = ""  # Start with empty word - user must type one
         self.current_results = None
+        self.batch_trials = 1  # Number of trials to run (1 = single trial)
 
         # Control widgets storage (NEST-style)
         self.widgets = {}
@@ -238,7 +243,7 @@ class NestStyleControlPanel:
     def _create_control_window(self):
         """Create separate figure for controls (NEST-style)"""
         self.control_fig = plt.figure(figsize=(4, 8))
-        self.control_fig.canvas.manager.set_window_title('Brian2 HRR Network Controls')
+        self.control_fig.canvas.manager.set_window_title('Brian2 Vogels Inhibitory STDP Network')
 
         # Main control area
         self.control_ax = self.control_fig.add_subplot(111)
@@ -246,10 +251,13 @@ class NestStyleControlPanel:
         self.control_ax.set_ylim(0, 1)
         self.control_ax.axis('off')
 
-        # Title
-        #self.control_ax.text(0.5, 0.98, 'BRIAN2 HRR NETWORK CONTROLS',
-        #                    ha='center', va='top', fontsize=12, fontweight='bold',
-        #                    transform=self.control_ax.transAxes)
+        # Title (no trial counter - that's on the main raster panel)
+        self.title_text = self.control_ax.text(0.5, 0.98, 'Brian2 Vogels Inhibitory STDP Network',
+                            ha='center', va='top', fontsize=10, fontweight='bold',
+                            transform=self.control_ax.transAxes)
+
+        # Track total trials completed
+        self.total_trials_completed = 0
 
     def _setup_simulation_controls(self):
         """Setup simulation control buttons and inputs (NEST-style)"""
@@ -267,11 +275,11 @@ class NestStyleControlPanel:
         self.buttons['run_trial'] = Button(ax_run, 'Run Trial', color='lightgreen')
         self.buttons['run_trial'].on_clicked(self._on_run_trial)
 
-        # Reset Network button
-        #ax_reset = plt.axes([0.55, 0.82, 0.35, 0.04], figure=self.control_fig)
-        ax_reset = plt.axes([0.55, 0.90, 0.35, 0.04], figure=self.control_fig)
-        self.buttons['reset_network'] = Button(ax_reset, 'Reset Network', color='lightcoral')
-        self.buttons['reset_network'].on_clicked(self._on_reset_network)
+        # Batch Trials textbox (replaces Reset Network button)
+        #ax_batch = plt.axes([0.55, 0.82, 0.35, 0.04], figure=self.control_fig)
+        ax_batch = plt.axes([0.55, 0.90, 0.35, 0.04], figure=self.control_fig)
+        self.textboxes['batch_trials'] = TextBox(ax_batch, 'Batch: ', initial='1')
+        self.textboxes['batch_trials'].on_submit(self._on_batch_trials_changed)
 
         # Status display
         #ax_status = plt.axes([0.1, 0.76, 0.8, 0.04], figure=self.control_fig)
@@ -516,30 +524,75 @@ class NestStyleControlPanel:
         self._update_status(f"Word changed to: '{self.current_word}'")
         print(f"🔤 Word changed to: '{self.current_word}'")
 
+    def _on_batch_trials_changed(self, text):
+        """Handle batch trials input change"""
+        try:
+            batch_count = int(text.strip())
+            if batch_count < 1:
+                batch_count = 1
+            self.batch_trials = batch_count
+            self._update_status(f"Batch trials set to: {batch_count}")
+            print(f"🔢 Batch trials set to: {batch_count}")
+        except ValueError:
+            print(f"⚠️  Invalid batch trials value: '{text}', keeping current value: {self.batch_trials}")
+            self._update_status(f"Invalid batch value, using: {self.batch_trials}")
+
     def _on_run_trial(self, event):
-        """Handle run trial button click"""
-        print(f"🚀 Running trial for word: '{self.current_word}'")
-        self._update_status(f"Running trial: '{self.current_word}'...")
+        """Handle run trial button click - supports batch mode"""
+        if self.batch_trials > 1:
+            print(f"🚀 Running {self.batch_trials} trials for word: '{self.current_word}'")
+        else:
+            print(f"🚀 Running trial for word: '{self.current_word}'")
+
+        self._update_status(f"Running {self.batch_trials} trial(s): '{self.current_word}'...")
 
         try:
             # Make sure data adapter has current network reference
             self.data_adapter.network = self.network
 
-            # Run Brian2 simulation
-            print(f"🔧 Running simulation for '{self.current_word}'...")
-            results = self.network.run_simulation(duration=300, word=self.current_word)
-            self.current_results = results
+            # Run trials in batch
+            for trial_num in range(self.batch_trials):
+                if self.batch_trials > 1:
+                    print(f"\n{'='*60}")
+                    print(f"🔧 Trial {trial_num + 1}/{self.batch_trials}")
+                    print(f"{'='*60}")
+                    self._update_status(f"Trial {trial_num + 1}/{self.batch_trials}: '{self.current_word}'...")
 
-            print(f"🔧 Simulation complete, updating visualization...")
+                # Run Brian2 simulation
+                print(f"🔧 Running simulation for '{self.current_word}'...")
+                results = self.network.run_simulation(duration=300, word=self.current_word)
+                self.current_results = results
 
-            # Update visualization with debug output
-            self.gui.update_display(results)
-            print(f"🔧 Visualization update complete")
+                # Increment trial counter
+                self.total_trials_completed += 1
 
-            # Update status
-            total_spikes = len(results['repr_spikes'].t) + len(results['inhib_spikes'].t)
-            self._update_status(f"Trial complete: {total_spikes} total spikes")
-            print(f"✅ Trial complete: {len(results['repr_spikes'].t)} repr spikes, {len(results['inhib_spikes'].t)} inhib spikes")
+                # Update visualization after EVERY trial (so user can see progress)
+                print(f"🔧 Simulation complete, updating visualization...")
+                self.gui.update_display(results)
+                print(f"🔧 Visualization update complete")
+
+                # Update trial counter in title
+                self._update_trial_counter()
+
+                # Force display update to show changes immediately
+                self.gui.fig.canvas.draw()
+                self.gui.fig.canvas.flush_events()
+                plt.pause(0.01)  # Brief pause to allow GUI to update
+
+                # Update status for each trial
+                total_spikes = len(results['repr_spikes'].t) + len(results['inhib_spikes'].t)
+                print(f"✅ Trial {trial_num + 1} complete: {len(results['repr_spikes'].t)} repr spikes, {len(results['inhib_spikes'].t)} inhib spikes")
+
+            # Final status update
+            if self.batch_trials > 1:
+                total_spikes = len(results['repr_spikes'].t) + len(results['inhib_spikes'].t)
+                self._update_status(f"Batch complete: {self.batch_trials} trials, {total_spikes} spikes (last trial)")
+                print(f"\n{'='*60}")
+                print(f"✅ Batch training complete: {self.batch_trials} trials")
+                print(f"{'='*60}\n")
+            else:
+                total_spikes = len(results['repr_spikes'].t) + len(results['inhib_spikes'].t)
+                self._update_status(f"Trial complete: {total_spikes} total spikes")
 
         except Exception as e:
             error_msg = f"Trial failed: {str(e)}"
@@ -575,6 +628,10 @@ class NestStyleControlPanel:
 
             # Sync sliders to show actual network values
             self.sync_sliders_to_network()
+
+            # Reset trial counter
+            self.total_trials_completed = 0
+            self._update_trial_counter()
 
             # Clear the visualization to show reset state
             self._clear_visualization()
@@ -840,12 +897,23 @@ class NestStyleControlPanel:
 
             selected_filename = dialog.show_dialog()
 
+            print(f"   🔍 Dialog returned filename: '{selected_filename}'")
+
             if not selected_filename:
                 print("❌ No file selected")
                 return
 
+            # Construct full path if needed (dialog returns basename only)
+            if not os.path.isabs(selected_filename):
+                full_path = os.path.join(dialog.directory, selected_filename)
+                print(f"   🔍 Constructed full path: '{full_path}'")
+            else:
+                full_path = selected_filename
+                print(f"   🔍 Using absolute path: '{full_path}'")
+
             # Load weights
-            self.network.load_weights(selected_filename)
+            print(f"   📂 Loading weights from: {full_path}")
+            self.network.load_weights(full_path)
             self._update_status(f"Loaded: {os.path.basename(selected_filename)}")
             print(f"✅ Weights loaded from {selected_filename}")
 
@@ -936,6 +1004,13 @@ class NestStyleControlPanel:
         """Update status display (NEST-style)"""
         self.status_text.set_text(f"Status: {message}")
         self.control_fig.canvas.draw_idle()
+
+    def _update_trial_counter(self):
+        """Update the trial counter in the main GUI title"""
+        # Only update main GUI title, not control panel (to reduce clutter)
+        if hasattr(self.gui, 'title_text'):
+            self.gui.title_text.set_text(f'Brian2 Vogels Inhibitory STDP Network - Trials: {self.total_trials_completed}')
+            self.gui.fig.canvas.draw_idle()
 
     def show(self):
         """Show the control panel"""

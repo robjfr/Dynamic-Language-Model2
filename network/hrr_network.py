@@ -330,6 +330,9 @@ class HRRNetwork:
         self.global_inhibitory_synapses.w = 'rand() * 2.0 + 1.0'  # Enhanced inhibition: 1-3 nA for better exc-inh balance
 
         # Lateral inhibition: representation → representation (Full Vogels STDP with depression)
+        # TOGGLE: Set to True for potentiation+depression, False for depression only
+        USE_VOGELS_POTENTIATION = True
+
         vogels_eqs = '''
         w : 1
         dApre/dt = -Apre/taupre : 1 (event-driven)
@@ -346,21 +349,39 @@ class HRRNetwork:
         activity_threshold : 1 (constant)
         '''
 
-        self.lateral_inhibitory_synapses = Synapses(
-            self.representation_neurons,
-            self.representation_neurons,
-            model=vogels_eqs,
-            on_pre='''
+        if USE_VOGELS_POTENTIATION:
+            # Full Vogels: Potentiation (fast traces) + Depression (slow traces)
+            lateral_on_pre = '''
             Apre += 1
             Apre_fast += 1
             w = clip(w + eta_pot * Apost_fast * int(Apost_fast > 0.01) * int(Apre_fast > 0.01) - eta * alpha * int(Apost > activity_threshold) * int(Apre > activity_threshold), 0, inf)
             I_syn_post -= w * nA
-            ''',
-            on_post='''
+            '''
+            lateral_on_post = '''
             Apost += 1
             Apost_fast += 1
             w = clip(w + eta_pot * Apre_fast * int(Apre_fast > 0.01) * int(Apost_fast > 0.01) - eta * alpha * int(Apre > activity_threshold) * int(Apost > activity_threshold), 0, inf)
             '''
+        else:
+            # Depression only: No potentiation term
+            lateral_on_pre = '''
+            Apre += 1
+            Apre_fast += 1
+            w = clip(w - eta * alpha * int(Apost > activity_threshold) * int(Apre > activity_threshold), 0, inf)
+            I_syn_post -= w * nA
+            '''
+            lateral_on_post = '''
+            Apost += 1
+            Apost_fast += 1
+            w = clip(w - eta * alpha * int(Apre > activity_threshold) * int(Apost > activity_threshold), 0, inf)
+            '''
+
+        self.lateral_inhibitory_synapses = Synapses(
+            self.representation_neurons,
+            self.representation_neurons,
+            model=vogels_eqs,
+            on_pre=lateral_on_pre,
+            on_post=lateral_on_post
         )
 
         # All-to-all lateral inhibition with Vogels-type weights
@@ -370,13 +391,18 @@ class HRRNetwork:
         self.lateral_inhibitory_synapses.taupre = 15*ms  # Slow traces for depression
         self.lateral_inhibitory_synapses.taupost = 15*ms
         self.lateral_inhibitory_synapses.tau_fast = 5*ms  # Fast traces for potentiation
-        self.lateral_inhibitory_synapses.eta = 0.002  # Learning rate for inhibitory STDP (depression)
-        self.lateral_inhibitory_synapses.eta_pot = 0.010  # Potentiation learning rate (5x stronger)
+        #self.lateral_inhibitory_synapses.eta = 0.002  # Learning rate for inhibitory STDP (depression)
+        #self.lateral_inhibitory_synapses.eta = 0.004  # Double inhibitory learn rate to differentiate better
+        self.lateral_inhibitory_synapses.eta = 0.008  # Double again
+        #self.lateral_inhibitory_synapses.eta_pot = 0.010  # Potentiation learning rate (5x stronger)
+        #self.lateral_inhibitory_synapses.eta_pot = 0.020  # Potentiation learning rate (5x stronger)
+        self.lateral_inhibitory_synapses.eta_pot = 0.040  # Doubled again. Potentiation learning rate (5x stronger)
         self.lateral_inhibitory_synapses.alpha = 2.0  # Asymmetry parameter for depression
         self.lateral_inhibitory_synapses.rho = 10*Hz  # Target firing rate for depression baseline
         self.lateral_inhibitory_synapses.activity_threshold = self.config['activity_threshold']  # Same as excitatory
         #self.lateral_inhibitory_synapses.w = 0.015  # Higher baseline for better hole contrast (15 pA)
-        self.lateral_inhibitory_synapses.w = 0.060 # Trying to find how much lateral inhibtion to chain sequence
+        #self.lateral_inhibitory_synapses.w = 0.060 # Trying to find how much lateral inhibtion to chain sequence
+        self.lateral_inhibitory_synapses.w = 0.16 # Trying to find how much lateral inhibtion to chain sequence
 
         print(f"   🔗 {total_synapses} forward synapses (competitive multi-delay STDP)")
         print(f"   🔗 {len(self.backward_synapses)} backward synapses (static E->I)")
@@ -418,8 +444,68 @@ class HRRNetwork:
         ]
         # Add all forward synapse groups
         network_objects.extend(self.forward_synapses)
+
+        # TOGGLE: Set to True to enable homeostatic normalization, False to disable
+        USE_HOMEOSTATIC_NORMALIZATION = True
+
+        if USE_HOMEOSTATIC_NORMALIZATION:
+            # Add homeostatic normalization operation
+            self._create_homeostatic_normalization()
+            network_objects.append(self.homeostatic_operation)
+        else:
+            print(f"   ⚠️  Homeostatic normalization DISABLED")
+
         self.network = Network(network_objects)
         self.simulation_time = 0*ms  # Track total simulation time
+
+    def _create_homeostatic_normalization(self):
+        """Create a network operation for homeostatic weight normalization"""
+
+        # Target total incoming weight per postsynaptic neuron
+        target_sum = 5.0  # Match target_weight_sum parameter
+
+        @network_operation(dt=10*ms)  # Run every 10ms
+        def normalize_excitatory_weights():
+            """Multiplicative normalization across all delay groups"""
+
+            num_neurons = self.config['num_representation_neurons']
+
+            # Calculate total incoming weight for each postsynaptic neuron
+            # across all 7 delay groups
+            total_incoming = np.zeros(num_neurons)
+
+            for syn_group in self.forward_synapses:
+                # Get pre and post neuron indices
+                i_indices = syn_group.i[:]  # Presynaptic neurons
+                j_indices = syn_group.j[:]  # Postsynaptic neurons
+                weights = syn_group.w[:]
+
+                # Sum weights for each postsynaptic neuron
+                for post_idx, weight in zip(j_indices, weights):
+                    total_incoming[post_idx] += weight
+
+            # Apply multiplicative normalization to each synapse group
+            for syn_group in self.forward_synapses:
+                i_indices = syn_group.i[:]
+                j_indices = syn_group.j[:]
+                weights = syn_group.w[:]
+
+                # Calculate normalized weights
+                normalized_weights = np.zeros_like(weights)
+                for idx, (pre_idx, post_idx) in enumerate(zip(i_indices, j_indices)):
+                    if total_incoming[post_idx] > target_sum:
+                        # Scale down weights proportionally
+                        scale_factor = target_sum / total_incoming[post_idx]
+                        normalized_weights[idx] = weights[idx] * scale_factor
+                    else:
+                        # Leave weights unchanged if below target
+                        normalized_weights[idx] = weights[idx]
+
+                # Update weights in synapse group
+                syn_group.w[:] = normalized_weights
+
+        self.homeostatic_operation = normalize_excitatory_weights
+        print(f"   🏠 Homeostatic normalization enabled (target sum: {target_sum} nA, period: 10ms)")
 
     def add_input_stimulus(self, pattern_neurons, rate=50*Hz, duration=100*ms, start_time=0*ms):
         """Add input stimulus to specific neurons - creates new stimulus objects each time"""

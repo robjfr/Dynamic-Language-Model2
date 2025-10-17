@@ -38,7 +38,8 @@ class NestStyleGUI:
         self.synapse_threshold = 1.0  # pA
         self.show_inhibitory_holes = False
         self.inhibitory_hole_threshold = 0.003  # Threshold for weak lateral inhibition (holes)
-        self.inhibitory_time_window = 50.0  # ms window for temporal analysis
+        #self.inhibitory_time_window = 50.0  # ms window for temporal analysis
+        self.inhibitory_time_window = 300.0  # increase to include follow through activity
         self.auto_follow_latest = True
 
         # Setup the visualization
@@ -52,7 +53,8 @@ class NestStyleGUI:
             # Create main figure (same size as working NEST version)
             print("🔍 Creating main figure...")
             self.fig = plt.figure(figsize=(14, 9))
-            self.fig.suptitle('Brian2 HRR Network - NEST-style Visualization', fontsize=14)
+            # Title will be updated by control panel with trial counter
+            self.title_text = self.fig.suptitle('Brian2 Vogels Inhibitory STDP Network - Trials: 0', fontsize=14)
 
             # Create layout
             print("🔍 Creating layout...")
@@ -469,7 +471,8 @@ class NestStyleGUI:
                 pre_y = neuron_to_y[pre_neuron]
 
                 # Limit connections per neuron to avoid clutter
-                for post_neuron, weight in connections[:3]:  # Max 3 connections per neuron
+                #for post_neuron, weight in connections[:3]:  # Max 3 connections per neuron
+                for post_neuron, weight in connections[:9]:  # RJ More connections so more complete view
                     if post_neuron not in neuron_to_y:
                         continue
 
