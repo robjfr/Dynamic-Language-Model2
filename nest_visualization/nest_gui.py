@@ -521,6 +521,10 @@ class NestStyleGUI:
         """Set reference to data adapter for synapse access"""
         self._data_adapter_ref = data_adapter
 
+    def set_control_panel_ref(self, control_panel):
+        """Set reference to control panel for trial counter access"""
+        self._control_panel_ref = control_panel
+
     def _create_layout(self):
         """Create the grid layout for main visualization (simplified from NEST)"""
         gs = gridspec.GridSpec(
@@ -611,7 +615,8 @@ class NestStyleGUI:
         # Create compact mapping: group active neurons by letter, remove gaps
         letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
         colors = plt.cm.tab20(np.linspace(0, 1, 26))
-        neurons_per_letter = 30
+        # Get neurons_per_letter from network configuration
+        neurons_per_letter = self._data_adapter_ref.network.config.get('neurons_per_letter', 30) if hasattr(self, '_data_adapter_ref') and self._data_adapter_ref.network else 30
 
         # Group active neurons by letter
         active_letters = {}
@@ -811,7 +816,13 @@ class NestStyleGUI:
 
             # Create new figure for letter pair analysis
             fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(14, 10))
-            fig.suptitle('Letter Pair Weight Analysis - Brian2', fontsize=16, fontweight='bold')
+
+            # Get trial count from control panel if available
+            trial_count = 0
+            if hasattr(self, '_control_panel_ref') and hasattr(self._control_panel_ref, 'total_trials_completed'):
+                trial_count = self._control_panel_ref.total_trials_completed
+
+            fig.suptitle(f'Letter Pair Weight Analysis - Brian2 - Trials: {trial_count}', fontsize=16, fontweight='bold')
 
             # Get network reference
             if not hasattr(self, '_data_adapter_ref') or not self._data_adapter_ref.network:
@@ -859,7 +870,7 @@ class NestStyleGUI:
 
             # Group weights by letter pairs
             letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-            neurons_per_letter = 30
+            neurons_per_letter = network.config.get('neurons_per_letter', 30)
             pair_weights = {}
 
             for pre, post, weight in zip(pre_neurons, post_neurons, weights):
@@ -944,7 +955,7 @@ class NestStyleGUI:
 
             # Group weights by letter pairs
             letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-            neurons_per_letter = 30
+            neurons_per_letter = network.config.get('neurons_per_letter', 30)
             pair_weights = {}
 
             for pre, post, weight in zip(pre_neurons, post_neurons, weights):
@@ -1030,7 +1041,7 @@ class NestStyleGUI:
         """Create heat maps for all letter relations in both excitatory and lateral inhibitory connections"""
         try:
             letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-            neurons_per_letter = 30
+            neurons_per_letter = network.config.get('neurons_per_letter', 30)
             n_letters = 26
 
             # Initialize weight matrices for letter-to-letter averages

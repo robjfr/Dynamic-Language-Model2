@@ -17,7 +17,8 @@ class HRRNetwork:
 
         # Default configuration (match NEST: 30 neurons per letter × 26 letters = 780)
         self.config = {
-            'num_representation_neurons': 780,  # 30 neurons per letter × 26 letters
+            'neurons_per_letter': 30,  # CENTRAL PARAMETER: Change this to experiment with network size
+            'num_representation_neurons': 780,  # 30 neurons per letter × 26 letters (updated by neurons_per_letter)
             'num_inhibitory_neurons': 50,
             'simulation_time': 1000,  # ms
             'input_rate': 50,  # Hz
@@ -40,6 +41,9 @@ class HRRNetwork:
 
         if config:
             self.config.update(config)
+
+        # Calculate num_representation_neurons based on neurons_per_letter
+        self.config['num_representation_neurons'] = self.config['neurons_per_letter'] * 26
 
         # Set Brian2 preferences
         b2.prefs.codegen.target = 'numpy'
@@ -216,24 +220,24 @@ class HRRNetwork:
         print(f"✅ Created temporal codes for {len(self.letter_temporal_codes)} letters")
 
     def _assign_exclusive_letter_groups(self):
-        """Assign exclusive neuron groups for all 26 letters (30 neurons each, matching NEST)"""
-        print("🎯 Assigning exclusive neuron groups for all 26 letters (30 neurons each)...")
+        """Assign exclusive neuron groups for all 26 letters"""
+        neurons_per_letter = self.config['neurons_per_letter']
+        print(f"🎯 Assigning exclusive neuron groups for all 26 letters ({neurons_per_letter} neurons each)...")
 
         import string
         all_letters = list(string.ascii_lowercase)
-        neurons_per_letter = 30  # Match NEST implementation exactly
 
         self.phoneme_to_hidden_group = {}
         neuron_start = 0
 
         for letter in all_letters:
-            # Assign exactly 30 neurons per letter
+            # Assign neurons per letter based on configuration
             letter_neurons = list(range(neuron_start, neuron_start + neurons_per_letter))
             self.phoneme_to_hidden_group[letter] = letter_neurons
             neuron_start += neurons_per_letter
 
         print(f"✅ Exclusive letter assignments: {len(self.phoneme_to_hidden_group)} letters")
-        print(f"   Exactly: {neurons_per_letter} neurons per letter (matching NEST)")
+        print(f"   Exactly: {neurons_per_letter} neurons per letter")
         print(f"   Total assigned: {neuron_start}/{self.config['num_representation_neurons']} neurons")
 
     def _create_universal_synapses(self):

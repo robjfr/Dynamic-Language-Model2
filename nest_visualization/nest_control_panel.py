@@ -238,6 +238,9 @@ class NestStyleControlPanel:
         self.gui.show_inhibitory_holes = self.show_inhibitory_holes
         self.gui.inhibitory_hole_threshold = self.inhibitory_hole_threshold
 
+        # Set reference to this control panel in GUI (for trial counter access)
+        self.gui.set_control_panel_ref(self)
+
         print("✅ NEST-style control panel created")
 
     def _create_control_window(self):
