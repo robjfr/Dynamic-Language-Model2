@@ -351,7 +351,7 @@ class NestStyleControlPanel:
         #ax_bg_rate = plt.axes([0.1, y_positions[4], 0.8, 0.03], figure=self.control_fig)
         ax_bg_rate = plt.axes([0.3, y_positions[4], 0.6, 0.03], figure=self.control_fig)
         self.sliders['background_rate'] = Slider(
-            ax_bg_rate, 'Background (Hz)', 0.0, 50.0,
+            ax_bg_rate, 'Background (Hz)', 0.0, 500.0,
             valinit=current_values['background_rate'], valfmt='%.1f'
         )
         self.sliders['background_rate'].on_changed(self._on_background_rate_changed)

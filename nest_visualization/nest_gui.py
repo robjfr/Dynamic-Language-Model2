@@ -251,11 +251,12 @@ class NestStyleGUI:
                 print(f"🔍 First 10 spiking neurons: {spiking_sorted[:10]}")
                 print(f"🔍 Last 10 spiking neurons: {spiking_sorted[-10:]}")
 
-                # Count spikes by neuron type
-                repr_spiking = [n for n in spiking_list if n < 780]
-                inhib_spiking = [n for n in spiking_list if n >= 780]
-                print(f"🔍 Representation neurons spiking: {len(repr_spiking)} (neurons 0-779)")
-                print(f"🔍 Inhibitory neurons spiking: {len(inhib_spiking)} (neurons 780+)")
+                # Count spikes by neuron type (use dynamic network size)
+                num_repr = network.config.get('num_representation_neurons', 780)
+                repr_spiking = [n for n in spiking_list if n < num_repr]
+                inhib_spiking = [n for n in spiking_list if n >= num_repr]
+                print(f"🔍 Representation neurons spiking: {len(repr_spiking)} (neurons 0-{num_repr-1})")
+                print(f"🔍 Inhibitory neurons spiking: {len(inhib_spiking)} (neurons {num_repr}+)")
 
                 if len(repr_spiking) > 0:
                     print(f"🔍 Repr neuron range: {min(repr_spiking)} - {max(repr_spiking)}")
@@ -431,8 +432,9 @@ class NestStyleGUI:
             window_mask = (spike_times >= current_view_start) & (spike_times <= current_view_end)
             spiking_neurons = set(neuron_ids[window_mask])
 
-            # Only consider representation neurons (0-779) for lateral connections
-            repr_spiking = {n for n in spiking_neurons if n < 780}
+            # Only consider representation neurons for lateral connections (use dynamic network size)
+            num_repr = network.config.get('num_representation_neurons', 780)
+            repr_spiking = {n for n in spiking_neurons if n < num_repr}
 
             print(f"🔍 Representation neurons spiking in window: {len(repr_spiking)}")
 
@@ -618,10 +620,11 @@ class NestStyleGUI:
         # Get neurons_per_letter from network configuration
         neurons_per_letter = self._data_adapter_ref.network.config.get('neurons_per_letter', 30) if hasattr(self, '_data_adapter_ref') and self._data_adapter_ref.network else 30
 
-        # Group active neurons by letter
+        # Group active neurons by letter (use dynamic network size)
+        num_repr = self._data_adapter_ref.network.config.get('num_representation_neurons', 780) if hasattr(self, '_data_adapter_ref') and self._data_adapter_ref.network else 780
         active_letters = {}
         for neuron_id in np.unique(neuron_ids):
-            if neuron_id < 780:  # Representation neurons only
+            if neuron_id < num_repr:  # Representation neurons only
                 letter_index = neuron_id // neurons_per_letter
                 if letter_index < 26:
                     letter = letters[letter_index]
@@ -640,24 +643,34 @@ class NestStyleGUI:
                 neuron_to_y[neuron_id] = y_position
                 y_position += 1
 
-        print(f"🔍 COMPACT MAPPING: {len(active_letters)} active letters, {len(neuron_to_y)} neurons mapped to {y_position} positions")
+        # Add inhibitory neurons to mapping (compact positions after letters)
+        inhibitory_neurons = set(neuron_ids[neuron_ids >= num_repr])
+        if len(inhibitory_neurons) > 0:
+            # Add gap and label for inhibitory section
+            y_position += 2  # Small gap
+            inhib_start_y = y_position
+            for inhib_id in sorted(inhibitory_neurons):
+                neuron_to_y[inhib_id] = y_position
+                y_position += 1
+            letter_positions['Inhib'] = (inhib_start_y + y_position - 1) / 2
+
+        print(f"🔍 COMPACT MAPPING: {len(active_letters)} active letters, {len(inhibitory_neurons)} inhibitory, {len(neuron_to_y)} total neurons mapped to {y_position} positions")
 
         # Plot spikes using compact y-positions
         plot_count = 0
         for time, neuron_id in zip(spike_times, neuron_ids):
-            if neuron_id in neuron_to_y:  # Only plot mapped neurons
+            if neuron_id in neuron_to_y:  # All mapped neurons
                 y_pos = neuron_to_y[neuron_id]
-                letter_index = neuron_id // neurons_per_letter
-                letter = letters[letter_index]
-                color = colors[letter_index]
-
-                # Plot letter symbol at compact y-position
-                ax.text(time, y_pos, letter,
-                       ha='center', va='center',
-                       fontsize=8, color=color)
-                plot_count += 1
-            elif neuron_id >= 780:  # Inhibitory neurons (keep original approach)
-                ax.plot(time, neuron_id, 'r.', markersize=4)
+                if neuron_id < num_repr:  # Representation neurons - show as letters
+                    letter_index = neuron_id // neurons_per_letter
+                    letter = letters[letter_index]
+                    color = colors[letter_index]
+                    # Plot letter symbol at compact y-position
+                    ax.text(time, y_pos, letter,
+                           ha='center', va='center',
+                           fontsize=8, color=color)
+                else:  # Inhibitory neurons - show as red dots
+                    ax.plot(time, y_pos, 'r.', markersize=4)
                 plot_count += 1
 
         print(f"🔍 Plotted {plot_count} letter symbols")
@@ -692,11 +705,10 @@ class NestStyleGUI:
             ax.set_xlim(0, 300)
             ax.set_title('Spike Raster (Letter-coded)')
 
-        # Set compact y-axis based on mapped positions
+        # Set compact y-axis based on mapped positions (all neurons now use compact mapping)
         if len(spike_times) > 0 and len(neuron_to_y) > 0:
             max_y_pos = max(neuron_to_y.values())
             y_padding = max(1, max_y_pos * 0.05)  # 5% padding or minimum 1
-
             ax.set_ylim(-y_padding, max_y_pos + y_padding)
 
             # Create custom y-axis labels showing letter groups
@@ -725,7 +737,8 @@ class NestStyleGUI:
         if self.show_inhibitory_holes and len(spike_times) > 0:
             self._draw_inhibitory_holes(ax, spike_times, neuron_ids, neuron_to_y)
         ax.set_xlabel('Time (ms)')
-        ax.set_ylabel('Neuron Index (0-779: Letters, 780+: Inhibitory)')
+        # Use dynamic network size for axis label
+        ax.set_ylabel(f'Neuron Index (0-{num_repr-1}: Letters, {num_repr}+: Inhibitory)')
 
         # Add legend for inhibitory neurons and synapses
         legend_elements = []
@@ -794,10 +807,11 @@ class NestStyleGUI:
         ax = self.axes['stats']
         ax.clear()  # Simple clear - NEST style
 
-        # Simple stats display
+        # Simple stats display (use dynamic network size)
+        num_repr = self._data_adapter_ref.network.config.get('num_representation_neurons', 780) if hasattr(self, '_data_adapter_ref') and self._data_adapter_ref.network else 780
         total_spikes = len(nest_data['spike_times'])
-        total_exc_spikes = len([s for s in nest_data['neuron_ids'] if s < 780])
-        total_inh_spikes = len([s for s in nest_data['neuron_ids'] if s >= 780])
+        total_exc_spikes = len([s for s in nest_data['neuron_ids'] if s < num_repr])
+        total_inh_spikes = len([s for s in nest_data['neuron_ids'] if s >= num_repr])
 
         ax.text(0.1, 0.8, f"Total Spikes: {total_spikes}", transform=ax.transAxes)
         ax.text(0.1, 0.6, f"Excitatory: {total_exc_spikes}", transform=ax.transAxes)
@@ -871,10 +885,11 @@ class NestStyleGUI:
             # Group weights by letter pairs
             letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
             neurons_per_letter = network.config.get('neurons_per_letter', 30)
+            num_repr = network.config.get('num_representation_neurons', 780)
             pair_weights = {}
 
             for pre, post, weight in zip(pre_neurons, post_neurons, weights):
-                if pre < 780 and post < 780:  # Only representation neurons
+                if pre < num_repr and post < num_repr:  # Only representation neurons
                     pre_letter = letters[pre // neurons_per_letter] if pre // neurons_per_letter < 26 else '?'
                     post_letter = letters[post // neurons_per_letter] if post // neurons_per_letter < 26 else '?'
 
@@ -956,10 +971,11 @@ class NestStyleGUI:
             # Group weights by letter pairs
             letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
             neurons_per_letter = network.config.get('neurons_per_letter', 30)
+            num_repr = network.config.get('num_representation_neurons', 780)
             pair_weights = {}
 
             for pre, post, weight in zip(pre_neurons, post_neurons, weights):
-                if pre < 780 and post < 780:  # Only representation neurons
+                if pre < num_repr and post < num_repr:  # Only representation neurons
                     pre_letter = letters[pre // neurons_per_letter] if pre // neurons_per_letter < 26 else '?'
                     post_letter = letters[post // neurons_per_letter] if post // neurons_per_letter < 26 else '?'
 
@@ -1057,8 +1073,11 @@ class NestStyleGUI:
                 post_neurons = synapses.j[:]
                 weights = synapses.w[:] * 1000.0  # Convert to pA
 
+                # Get network size for filtering
+                num_repr = network.config.get('num_representation_neurons', 780)
+
                 for pre, post, weight in zip(pre_neurons, post_neurons, weights):
-                    if pre < 780 and post < 780:  # Only representation neurons
+                    if pre < num_repr and post < num_repr:  # Only representation neurons
                         pre_letter_idx = pre // neurons_per_letter
                         post_letter_idx = post // neurons_per_letter
                         if pre_letter_idx < 26 and post_letter_idx < 26:
@@ -1081,8 +1100,11 @@ class NestStyleGUI:
                 post_neurons = synapses.j[:]
                 weights = synapses.w[:]
 
+                # Get network size for filtering
+                num_repr = network.config.get('num_representation_neurons', 780)
+
                 for pre, post, weight in zip(pre_neurons, post_neurons, weights):
-                    if pre < 780 and post < 780:  # Only representation neurons
+                    if pre < num_repr and post < num_repr:  # Only representation neurons
                         pre_letter_idx = pre // neurons_per_letter
                         post_letter_idx = post // neurons_per_letter
                         if pre_letter_idx < 26 and post_letter_idx < 26:

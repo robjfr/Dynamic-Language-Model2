@@ -17,7 +17,7 @@ class HRRNetwork:
 
         # Default configuration (match NEST: 30 neurons per letter × 26 letters = 780)
         self.config = {
-            'neurons_per_letter': 30,  # CENTRAL PARAMETER: Change this to experiment with network size
+            'neurons_per_letter': 80,  # CENTRAL PARAMETER: Change this to experiment with network size
             'num_representation_neurons': 780,  # 30 neurons per letter × 26 letters (updated by neurons_per_letter)
             'num_inhibitory_neurons': 50,
             'simulation_time': 1000,  # ms
@@ -95,15 +95,27 @@ class HRRNetwork:
         )
 
         # Set neuron parameters (tuned for activity)
-        for neurons in [self.representation_neurons, self.inhibitory_neurons]:
-            neurons.tau_m = 20 * ms
-            neurons.tau_syn = 5 * ms  # Decay time for I_syn
-            neurons.E_L = -70 * mV
-            neurons.V_th = -50 * mV
-            neurons.V_reset = -70 * mV
-            neurons.R_m = 100 * Mohm
-            neurons.I_syn = 0 * amp  # Explicit initial current (defaults to 0 anyway)
-            neurons.v = -70 * mV + 10 * mV * rand()  # Add noise to initial conditions
+        # Representation neurons - uniform parameters
+        self.representation_neurons.tau_m = 20 * ms
+        self.representation_neurons.tau_syn = 5 * ms  # Decay time for I_syn
+        self.representation_neurons.E_L = -70 * mV
+        self.representation_neurons.V_th = -50 * mV
+        self.representation_neurons.V_reset = -70 * mV
+        self.representation_neurons.R_m = 100 * Mohm
+        self.representation_neurons.I_syn = 0 * amp
+        self.representation_neurons.v = -70 * mV + 10 * mV * rand()
+
+        # Inhibitory neurons - graded thresholds for proportional response
+        self.inhibitory_neurons.tau_m = 20 * ms
+        self.inhibitory_neurons.tau_syn = 5 * ms
+        self.inhibitory_neurons.E_L = -70 * mV
+        # Graded thresholds: from -30 mV (most sensitive) to -50 mV (least sensitive)
+        # Extremely high thresholds for very minimal response, graded across population
+        self.inhibitory_neurons.V_th = -30 * mV - (20 * mV * np.arange(self.config['num_inhibitory_neurons']) / self.config['num_inhibitory_neurons'])
+        self.inhibitory_neurons.V_reset = -70 * mV
+        self.inhibitory_neurons.R_m = 100 * Mohm
+        self.inhibitory_neurons.I_syn = 0 * amp
+        self.inhibitory_neurons.v = -70 * mV + 10 * mV * rand()
 
         # Create background Poisson noise generator
         self.background_poisson = PoissonGroup(
@@ -138,9 +150,9 @@ class HRRNetwork:
             selected_neurons = np.array(self.phoneme_to_hidden_group[letter])
             print(f"   📌 Letter '{letter}': {len(selected_neurons)} neurons from exclusive group")
 
-            # Generate 6 parallel polychronous chains for robust detection
-            chains_per_letter = 6
-            neurons_per_chain = len(selected_neurons) // chains_per_letter
+            # Generate parallel polychronous chains with 5 neurons each (established working size)
+            neurons_per_chain = 5  # Fixed size - proven to work well for timing
+            chains_per_letter = len(selected_neurons) // neurons_per_chain
             all_delays = []
             all_neurons = []
             letter_chains = []
@@ -151,7 +163,8 @@ class HRRNetwork:
 
             for chain_idx in range(chains_per_letter):
                 # Each chain starts with slight offset for parallel operation
-                chain_start_offset = 0.1 + (chain_idx * 0.1)  # Start timing
+                # Keep offset small regardless of number of chains (0.0-0.5ms range)
+                chain_start_offset = (chain_idx % 6) * 0.1  # Cycle through 0.0-0.5ms offsets
 
                 # Select neurons for this chain
                 chain_start = chain_idx * neurons_per_chain
@@ -287,7 +300,9 @@ class HRRNetwork:
 			# All-to-all still too much. Back to percentage connection. 70% too much. 50% works.
             #synapses.connect(p=0.6)  # 50% sparse -  connectivity for each delay group
             #synapses.connect(p=0.02)  # Increased for prediction: 2% per delay group for total ~14% across 7 groups
-            synapses.connect(p=0.1)  # Steadily increasing to try and find point of control, but predictive sequence
+            #synapses.connect(p=0.1)  # Previous value
+            #synapses.connect(p=0.15)  # Increased to 15% to balance lateral inhibition potentiation
+            synapses.connect(p=0.40)  # 15% was better. But still not conquering inhibition. How much can it take?
 
             # Set competitive STDP parameters
             synapses.taupre = self.config['taupre']
@@ -318,8 +333,8 @@ class HRRNetwork:
             method='euler'
         )
 
-        self.backward_synapses.connect(p=0.2)
-        self.backward_synapses.w = 'rand() * 0.01'  # 10 pA maximum (0.01 nA)
+        self.backward_synapses.connect(p=0.4)  # Good connectivity for flexibility
+        self.backward_synapses.w = 'rand() * 0.03 + 0.01'  # Very weak: 0.01-0.04 nA for minimal single-spike response
 
         # Global inhibitory feedback: inhibitory → representation (subset connectivity with graded weights)
         self.global_inhibitory_synapses = Synapses(
@@ -329,13 +344,13 @@ class HRRNetwork:
             on_pre='I_syn_post -= w * nA'
         )
 
-        # Connect subset of inhibitory neurons to subset of representation neurons with graded weights
-        self.global_inhibitory_synapses.connect(p=0.1)  # Reduced connectivity for subset pattern
-        self.global_inhibitory_synapses.w = 'rand() * 2.0 + 1.0'  # Enhanced inhibition: 1-3 nA for better exc-inh balance
+        # Connect with good coverage for flexibility - graded response via varied thresholds
+        self.global_inhibitory_synapses.connect(p=0.3)  # Good connectivity - response controlled by neuron thresholds
+        self.global_inhibitory_synapses.w = 'rand() * 0.3 + 0.1'  # Weak inhibition: 0.1-0.4 nA for burst control without crushing input
 
         # Lateral inhibition: representation → representation (Full Vogels STDP with depression)
         # TOGGLE: Set to True for potentiation+depression, False for depression only
-        USE_VOGELS_POTENTIATION = True
+        USE_VOGELS_POTENTIATION = True  # ON: Potentiation controls same-letter explosion, balanced by increased E→E connectivity 
 
         vogels_eqs = '''
         w : 1
@@ -450,7 +465,7 @@ class HRRNetwork:
         network_objects.extend(self.forward_synapses)
 
         # TOGGLE: Set to True to enable homeostatic normalization, False to disable
-        USE_HOMEOSTATIC_NORMALIZATION = True
+        USE_HOMEOSTATIC_NORMALIZATION = True 
 
         if USE_HOMEOSTATIC_NORMALIZATION:
             # Add homeostatic normalization operation
@@ -463,53 +478,42 @@ class HRRNetwork:
         self.simulation_time = 0*ms  # Track total simulation time
 
     def _create_homeostatic_normalization(self):
-        """Create a network operation for homeostatic weight normalization"""
+        """Create a network operation for homeostatic weight normalization - OPTIMIZED"""
 
         # Target total incoming weight per postsynaptic neuron
         target_sum = 5.0  # Match target_weight_sum parameter
 
         @network_operation(dt=10*ms)  # Run every 10ms
         def normalize_excitatory_weights():
-            """Multiplicative normalization across all delay groups"""
+            """Vectorized multiplicative normalization across all delay groups"""
 
             num_neurons = self.config['num_representation_neurons']
 
             # Calculate total incoming weight for each postsynaptic neuron
-            # across all 7 delay groups
+            # OPTIMIZED: Use vectorized operations instead of Python loops
             total_incoming = np.zeros(num_neurons)
 
             for syn_group in self.forward_synapses:
-                # Get pre and post neuron indices
-                i_indices = syn_group.i[:]  # Presynaptic neurons
                 j_indices = syn_group.j[:]  # Postsynaptic neurons
                 weights = syn_group.w[:]
 
-                # Sum weights for each postsynaptic neuron
-                for post_idx, weight in zip(j_indices, weights):
-                    total_incoming[post_idx] += weight
+                # OPTIMIZED: Use np.bincount for fast accumulation
+                np.add.at(total_incoming, j_indices, weights)
+
+            # OPTIMIZED: Calculate scale factors for all neurons at once
+            scale_factors = np.ones(num_neurons)
+            mask = total_incoming > target_sum
+            scale_factors[mask] = target_sum / total_incoming[mask]
 
             # Apply multiplicative normalization to each synapse group
             for syn_group in self.forward_synapses:
-                i_indices = syn_group.i[:]
                 j_indices = syn_group.j[:]
-                weights = syn_group.w[:]
 
-                # Calculate normalized weights
-                normalized_weights = np.zeros_like(weights)
-                for idx, (pre_idx, post_idx) in enumerate(zip(i_indices, j_indices)):
-                    if total_incoming[post_idx] > target_sum:
-                        # Scale down weights proportionally
-                        scale_factor = target_sum / total_incoming[post_idx]
-                        normalized_weights[idx] = weights[idx] * scale_factor
-                    else:
-                        # Leave weights unchanged if below target
-                        normalized_weights[idx] = weights[idx]
-
-                # Update weights in synapse group
-                syn_group.w[:] = normalized_weights
+                # OPTIMIZED: Vectorized weight scaling - no loops!
+                syn_group.w[:] = syn_group.w[:] * scale_factors[j_indices]
 
         self.homeostatic_operation = normalize_excitatory_weights
-        print(f"   🏠 Homeostatic normalization enabled (target sum: {target_sum} nA, period: 10ms)")
+        print(f"   🏠 Homeostatic normalization enabled (target sum: {target_sum} nA, period: 10ms, OPTIMIZED)")
 
     def add_input_stimulus(self, pattern_neurons, rate=50*Hz, duration=100*ms, start_time=0*ms):
         """Add input stimulus to specific neurons - creates new stimulus objects each time"""
@@ -563,6 +567,13 @@ class HRRNetwork:
         print(f"   ⏰ Timing: {np.min(spike_times)} to {np.max(spike_times)}")
         print(f"   🕐 Absolute timing: {absolute_start} to {absolute_start + np.max(spike_times)}")
 
+        # DEBUG: Show distribution of spike times
+        print(f"   🔍 DEBUG: First 20 spike times: {spike_times[:20]}")
+        print(f"   🔍 DEBUG: First 20 neuron IDs: {spike_neurons[:20]}")
+        # Check for duplicates
+        unique_times = len(np.unique(spike_times))
+        print(f"   🔍 DEBUG: Unique spike times: {unique_times} out of {len(spike_times)} total")
+
         # Create SpikeGeneratorGroup with precise timing
         spike_indices = np.arange(len(spike_neurons))  # One spike per generator
         spike_times_array = absolute_spike_times
@@ -577,8 +588,9 @@ class HRRNetwork:
         self.input_synapses = Synapses(
             self.input_group,
             self.representation_neurons,
-            #on_pre='I_syn_post += 0.225*nA'  # 400 pA input current to drive targeted neurons
-            on_pre='I_syn_post += 5.0*nA'  # Boosted for higher baseline inhibition
+            #on_pre='I_syn_post += 0.225*nA'  # Original: 400 pA input current
+            #on_pre='I_syn_post += 5.0*nA'  # Was boosted for 30 neurons/letter
+            on_pre='I_syn_post += 12.0*nA'  # Scaled up for 80 neurons/letter with strong lateral inhibition
         )
 
         # Connect each spike generator to its corresponding representation neuron

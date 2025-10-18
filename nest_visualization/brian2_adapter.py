@@ -27,7 +27,9 @@ class Brian2DataAdapter:
         repr_neuron_ids = repr_spikes.i
 
         inhib_times_ms = inhib_spikes.t * 1000.0
-        inhib_neuron_ids = inhib_spikes.i + 780  # Offset inhibitory neurons
+        # Offset inhibitory neurons to appear after representation neurons
+        num_repr = self.network.config.get('num_representation_neurons', 780)
+        inhib_neuron_ids = inhib_spikes.i + num_repr
 
         # Combine representation and inhibitory spikes
         all_spike_times = np.concatenate([repr_times_ms, inhib_times_ms])
@@ -83,10 +85,13 @@ class Brian2DataAdapter:
         if not self.network:
             return {}
 
+        num_repr = self.network.config.get('num_representation_neurons', 780)
+        num_inhib = self.network.config.get('num_inhibitory_neurons', 50)
+
         stats = {
-            'total_neurons': 780 + 50,  # repr + inhib
-            'representation_neurons': 780,
-            'inhibitory_neurons': 50,
+            'total_neurons': num_repr + num_inhib,
+            'representation_neurons': num_repr,
+            'inhibitory_neurons': num_inhib,
             'synapse_counts': {}
         }
 
