@@ -738,19 +738,10 @@ class NestStyleControlPanel:
         self.gui.show_synapses = self.show_synapses
         self.gui.synapse_threshold = self.synapse_threshold
 
-        # Refresh display immediately - need to redraw the full raster plot, not just the view
+        # Refresh display using lightweight raster view update
         if hasattr(self.gui, 'current_spike_data') and self.gui.current_spike_data:
-            # Convert current spike data to the format expected by _update_raster_plot
-            nest_data = {
-                'spike_times': self.gui.current_spike_data['spike_times'],
-                'neuron_ids': self.gui.current_spike_data['neuron_ids']
-            }
             self.gui._update_raster_view()
-            print("🔧 Refreshed raster view with synapses")
-        # Also refresh if we have any previous results stored
-        elif hasattr(self, 'current_results') and self.current_results:
-            self.gui.update_display(self.current_results)
-            print("🔧 Refreshed with stored results")
+            print("🔧 Synapse display refreshed")
 
     def _on_synapse_threshold_changed(self, val):
         """Handle synapse threshold slider change"""
@@ -790,15 +781,10 @@ class NestStyleControlPanel:
         self.gui.show_inhibitory_holes = self.show_inhibitory_holes
         self.gui.inhibitory_hole_threshold = self.inhibitory_hole_threshold
 
-        # Refresh display
+        # Refresh display using lightweight raster view update
         if hasattr(self.gui, 'current_spike_data') and self.gui.current_spike_data:
-            # Convert current spike data to the format expected by _update_raster_plot
-            nest_data = {
-                'spike_times': self.gui.current_spike_data['spike_times'],
-                'neuron_ids': self.gui.current_spike_data['neuron_ids']
-            }
             self.gui._update_raster_view()
-            print("🔧 Refreshed raster view with inhibitory holes")
+            print("🔧 Inhibitory holes display refreshed")
 
     def _on_inhibitory_hole_threshold_changed(self, val):
         """Handle inhibitory hole threshold slider change"""

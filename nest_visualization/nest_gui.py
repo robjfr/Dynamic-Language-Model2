@@ -180,10 +180,27 @@ class NestStyleGUI:
 
         # Always clear previous synapse overlays, then redraw if enabled
         if hasattr(self, 'current_spike_data'):
-            # Clear previous synapse overlays
-            for line in ax.lines[:]:
-                if hasattr(line, '_synapse_line'):  # Mark synapse lines
-                    line.remove()
+            # Clear previous synapse overlays (lines, dots, and arrows)
+            # Must collect items to remove first, then remove them (to avoid modifying list during iteration)
+            lines_to_remove = [line for line in ax.lines if hasattr(line, '_synapse_line')]
+            print(f"🧹 Clearing {len(lines_to_remove)} synapse lines")
+            for line in lines_to_remove:
+                line.remove()
+
+            # Clear arrow annotations - these are stored separately
+            if hasattr(self, '_synapse_annotations'):
+                print(f"🧹 Clearing {len(self._synapse_annotations)} stored synapse annotations")
+                for annotation in self._synapse_annotations:
+                    annotation.remove()
+                self._synapse_annotations = []
+            else:
+                self._synapse_annotations = []
+
+            # Clear any existing legend before rebuilding
+            if ax.get_legend() is not None:
+                ax.get_legend().remove()
+
+            print(f"🔧 Show synapses: {self.show_synapses}, Show inhibitory holes: {self.show_inhibitory_holes}")
 
             # Redraw synapses in new time window only if enabled
             if (self.show_synapses or self.show_inhibitory_holes) and hasattr(self, '_last_neuron_to_y'):
@@ -191,20 +208,46 @@ class NestStyleGUI:
 
                 # Redraw synapses in new time window
                 if self.show_synapses:
+                    print(f"🔧 Drawing excitatory synapses...")
                     self._draw_synapses(ax, spike_times, neuron_ids, neuron_to_y)
 
                 # Redraw inhibitory holes in new time window
                 if self.show_inhibitory_holes:
+                    print(f"🔧 Drawing inhibitory holes...")
                     self._draw_inhibitory_holes(ax, spike_times, neuron_ids, neuron_to_y)
 
-        # Update the figure
-        self.fig.canvas.draw_idle()
+            # Update legend to reflect current threshold values
+            if self.show_synapses or self.show_inhibitory_holes:
+                # Get network size for legend
+                num_repr = self._data_adapter_ref.network.config.get('num_representation_neurons', 780) if hasattr(self, '_data_adapter_ref') and self._data_adapter_ref.network else 780
+
+                # Rebuild legend with current threshold values
+                legend_elements = []
+                # Check if there are any spikes (to show inhibitory neuron legend)
+                if len(spike_times) > 0 and len(neuron_ids[neuron_ids >= num_repr]) > 0:
+                    legend_elements.append(plt.Line2D([0], [0], marker='.', color='r', linestyle='None',
+                                                    markersize=4, label='Inhibitory neurons'))
+                if self.show_synapses:
+                    legend_elements.append(plt.Line2D([0], [0], color='red', alpha=0.5,
+                                                    label=f'Synapses >{self.synapse_threshold:.1f}pA'))
+                if self.show_inhibitory_holes:
+                    legend_elements.append(plt.Line2D([0], [0], color='orange', alpha=0.5, linestyle='--',
+                                                    label=f'Inhibitory holes <{self.inhibitory_hole_threshold:.4f}'))
+                if legend_elements:
+                    ax.legend(handles=legend_elements, loc='upper right')
+
+            # Debug: Show final counts
+            annotation_count = len(self._synapse_annotations) if hasattr(self, '_synapse_annotations') else 0
+            print(f"🔧 After clearing/redrawing: {len([l for l in ax.lines if hasattr(l, '_synapse_line')])} lines, {annotation_count} annotations")
+
+        # Force immediate update of the figure
+        self.fig.canvas.draw()
+        self.fig.canvas.flush_events()
 
         print(f"🔍 Time window updated: {view_start:.0f}ms - {view_end:.0f}ms")
 
     def _draw_synapses(self, ax, spike_times, neuron_ids, neuron_to_y):
         """Draw synapses between spiking neurons above threshold using compact mapping"""
-        print(f"🔍 _draw_synapses called: show_synapses={self.show_synapses}, threshold={self.synapse_threshold:.1f}pA")
 
         try:
             # Get current data adapter reference
@@ -302,12 +345,10 @@ class NestStyleGUI:
                         print(f"🔍   Weights {w_min}-{w_max} pA: {count} connections")
 
             # Filter synapses: both pre and post must be spiking, weight above threshold
-            # Temporarily use -0.01 to show all connections while debugging weight reporting
-            effective_threshold = -0.01 if self.synapse_threshold <= 0.0 else self.synapse_threshold
             synapse_mask = (
                 np.isin(pre_neurons, list(spiking_neurons)) &
                 np.isin(post_neurons, list(spiking_neurons)) &
-                (weights >= effective_threshold)
+                (weights >= self.synapse_threshold)
             )
 
             valid_synapses = np.sum(synapse_mask)
@@ -331,30 +372,28 @@ class NestStyleGUI:
                         post_spike_times = spike_times[post_spikes_mask]
 
                         if len(pre_spike_times) > 0 and len(post_spike_times) > 0:
+                            # Use the first spike from each neuron for connection display
+                            pre_time = pre_spike_times[0]
+                            post_time = post_spike_times[0]
+
                             # Calculate line properties based on weight
                             alpha = min(0.8, max(0.3, weight / 10.0))  # Ensure visible alpha
                             linewidth = min(2.0, max(0.5, weight / 10.0))  # Ensure visible thickness
-
-                            # Draw line from pre-synaptic spike to post-synaptic spike
-                            # Use first spike of each neuron for simplicity
-                            pre_time = pre_spike_times[0]
-                            post_time = post_spike_times[0]
 
                             # Map neuron IDs to compact y-positions
                             pre_y = neuron_to_y.get(pre, pre)  # Fallback to original ID if not mapped
                             post_y = neuron_to_y.get(post, post)  # Fallback to original ID if not mapped
 
-                            # Draw red line from pre to post
+                            # Draw line connecting the neurons
                             line = ax.plot([pre_time, post_time], [pre_y, post_y],
-                                   color='red', alpha=alpha, linewidth=linewidth,
-                                   zorder=1)[0]  # Above background, below spikes
+                                         color='red', alpha=alpha, linewidth=linewidth, zorder=1)[0]
                             line._synapse_line = True  # Mark for clearing
 
-                            # Add dot at pre-synaptic origin to show direction
-                            dot = ax.plot(pre_time, pre_y, 'o',
-                                   color='darkred', markersize=4, alpha=alpha+0.2,
-                                   zorder=2)[0]  # Above line, below spikes
+                            # Add dot at pre-synaptic neuron to show directionality
+                            dot = ax.plot(pre_time, pre_y, 'o', color='red',
+                                        markersize=3, alpha=alpha, zorder=2)[0]
                             dot._synapse_line = True  # Mark for clearing
+
                             drawn_count += 1
 
                 print(f"🔗 Drew {drawn_count} synapses above {self.synapse_threshold:.1f}pA threshold")
@@ -485,31 +524,35 @@ class NestStyleGUI:
                     if len(post_spike_times) == 0:
                         continue
 
-                    post_time = post_spike_times[0]  # Use first spike
-                    post_y = neuron_to_y[post_neuron]
+                    # Find causally-related spike pairs for lateral inhibition
+                    causal_pairs = []
+                    for pre_time in pre_spike_times:
+                        for post_time in post_spike_times:
+                            time_diff = post_time - pre_time
+                            # Only show if post fires 0.5-20ms after pre (causal window for inhibition)
+                            if 0.5 <= time_diff <= 20.0:
+                                causal_pairs.append((pre_time, post_time, time_diff))
 
-                    # Check if spikes are within temporal window for lateral interaction
-                    time_diff = abs(post_time - pre_time)
-                    if time_diff <= self.inhibitory_time_window:
-                        # DEBUG: Show what's being drawn
-                        print(f"🎨 Drawing synapse: {pre_neuron}→{post_neuron}, weight={weight:.4f}, time_diff={time_diff:.1f}ms")
+                    # Draw connections for each causally-related spike pair
+                    for pre_time, post_time, time_diff in causal_pairs:
+                        post_y = neuron_to_y[post_neuron]
+                        pre_y = neuron_to_y[pre_neuron]
 
-                        # Draw lateral inhibitory connection (original styling)
+                        # Draw lateral inhibitory connection with arrow showing direction
                         alpha = max(0.4, 0.7 - min(abs(weight) / 50.0, 0.6))  # Original alpha calculation
                         linewidth = max(1.2, 1.0 + (abs(weight) / 50.0))  # Original linewidth calculation
                         color = 'orange' if weight > -20 else 'darkorange'  # Original color scheme
 
-                        line = ax.plot([pre_time, post_time], [pre_y, post_y],
-                               color=color, alpha=alpha, linewidth=linewidth,
-                               linestyle='--',  # Dashed to distinguish from excitatory
-                               zorder=2)[0]  # Above regular synapses
-                        line._synapse_line = True  # Mark for clearing
+                        # Draw arrow from pre to post showing causal direction (dashed for inhibitory)
+                        arrow = ax.annotate('', xy=(post_time, post_y), xytext=(pre_time, pre_y),
+                                   arrowprops=dict(arrowstyle='->', color=color, alpha=alpha,
+                                                 lw=linewidth, linestyle='--', shrinkA=0, shrinkB=0),
+                                   zorder=2)  # Above regular synapses
 
-                        # Add dot at pre-synaptic origin to show direction
-                        dot = ax.plot(pre_time, pre_y, 'o',
-                               color='darkred', markersize=4, alpha=alpha+0.2,
-                               zorder=3)[0]  # Above line, below spikes
-                        dot._synapse_line = True  # Mark for clearing
+                        # Store annotation for later clearing
+                        if not hasattr(self, '_synapse_annotations'):
+                            self._synapse_annotations = []
+                        self._synapse_annotations.append(arrow)
                         drawn_count += 1
 
             print(f"🔗 Drew {drawn_count} lateral inhibitory connections between spiking neurons")

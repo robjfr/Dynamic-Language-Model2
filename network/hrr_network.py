@@ -409,6 +409,8 @@ class HRRNetwork:
         # Initialize Vogels STDP parameters
         self.lateral_inhibitory_synapses.taupre = 15*ms  # Slow traces for depression
         self.lateral_inhibitory_synapses.taupost = 15*ms
+        #self.lateral_inhibitory_synapses.taupre = 10*ms  # Try to make sequence pattern tighter.
+        #self.lateral_inhibitory_synapses.taupost = 10*ms
         self.lateral_inhibitory_synapses.tau_fast = 5*ms  # Fast traces for potentiation
         #self.lateral_inhibitory_synapses.eta = 0.002  # Learning rate for inhibitory STDP (depression)
         #self.lateral_inhibitory_synapses.eta = 0.004  # Double inhibitory learn rate to differentiate better
