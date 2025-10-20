@@ -360,43 +360,74 @@ class NestStyleGUI:
                 draw_post = post_neurons[synapse_mask]
                 draw_weights = weights[synapse_mask]
 
-                # Draw lines between connected neurons at their spike times
-                drawn_count = 0
+                # Create mapping of connections for efficient lookup
+                excitatory_connections = {}
                 for pre, post, weight in zip(draw_pre, draw_post, draw_weights):
                     if pre != post:  # Avoid self-connections
-                        # Find spike times for pre and post neurons in current window
-                        pre_spikes_mask = (neuron_ids == pre) & window_mask
-                        post_spikes_mask = (neuron_ids == post) & window_mask
+                        if pre not in excitatory_connections:
+                            excitatory_connections[pre] = []
+                        excitatory_connections[pre].append((post, weight))
 
-                        pre_spike_times = spike_times[pre_spikes_mask]
+                print(f"🔍 Excitatory connections between spiking neurons: {sum(len(v) for v in excitatory_connections.values())}")
+
+                # Draw causal excitatory connections with arrows
+                drawn_count = 0
+                for pre_neuron, connections in excitatory_connections.items():
+                    if pre_neuron not in neuron_to_y:
+                        continue
+
+                    # Find spike times for pre neuron in current window
+                    pre_spikes_mask = (neuron_ids == pre_neuron) & window_mask
+                    pre_spike_times = spike_times[pre_spikes_mask]
+
+                    if len(pre_spike_times) == 0:
+                        continue
+
+                    pre_y = neuron_to_y[pre_neuron]
+
+                    # Limit connections per neuron to avoid clutter (like inhibitory holes)
+                    for post_neuron, weight in connections[:9]:  # Max 9 connections per neuron
+                        if post_neuron not in neuron_to_y:
+                            continue
+
+                        # Find spike times for post neuron in current window
+                        post_spikes_mask = (neuron_ids == post_neuron) & window_mask
                         post_spike_times = spike_times[post_spikes_mask]
 
-                        if len(pre_spike_times) > 0 and len(post_spike_times) > 0:
-                            # Use the first spike from each neuron for connection display
-                            pre_time = pre_spike_times[0]
-                            post_time = post_spike_times[0]
+                        if len(post_spike_times) == 0:
+                            continue
 
-                            # Calculate line properties based on weight
-                            alpha = min(0.8, max(0.3, weight / 10.0))  # Ensure visible alpha
-                            linewidth = min(2.0, max(0.5, weight / 10.0))  # Ensure visible thickness
+                        # Find causally-related spike pairs (post fires shortly after pre)
+                        causal_pairs = []
+                        for pre_time in pre_spike_times:
+                            for post_time in post_spike_times:
+                                time_diff = post_time - pre_time
+                                # Only show if post fires 0.5-20ms after pre (causal window for excitation)
+                                if 0.5 <= time_diff <= 20.0:
+                                    causal_pairs.append((pre_time, post_time, time_diff))
 
-                            # Map neuron IDs to compact y-positions
-                            pre_y = neuron_to_y.get(pre, pre)  # Fallback to original ID if not mapped
-                            post_y = neuron_to_y.get(post, post)  # Fallback to original ID if not mapped
+                        # Draw arrow for each causally-related spike pair
+                        for pre_time, post_time, time_diff in causal_pairs:
+                            post_y = neuron_to_y[post_neuron]
 
-                            # Draw line connecting the neurons
-                            line = ax.plot([pre_time, post_time], [pre_y, post_y],
-                                         color='red', alpha=alpha, linewidth=linewidth, zorder=1)[0]
-                            line._synapse_line = True  # Mark for clearing
+                            # Calculate arrow properties based on weight
+                            alpha = min(0.8, max(0.3, weight / 10.0))
+                            linewidth = min(2.5, max(0.8, weight / 5.0))
+                            color = 'red'
 
-                            # Add dot at pre-synaptic neuron to show directionality
-                            dot = ax.plot(pre_time, pre_y, 'o', color='red',
-                                        markersize=3, alpha=alpha, zorder=2)[0]
-                            dot._synapse_line = True  # Mark for clearing
+                            # Draw arrow from pre to post showing causal direction
+                            arrow = ax.annotate('', xy=(post_time, post_y), xytext=(pre_time, pre_y),
+                                       arrowprops=dict(arrowstyle='->', color=color, alpha=alpha,
+                                                     lw=linewidth, shrinkA=0, shrinkB=0),
+                                       zorder=1)  # Below inhibitory synapses
 
+                            # Store annotation for later clearing
+                            if not hasattr(self, '_synapse_annotations'):
+                                self._synapse_annotations = []
+                            self._synapse_annotations.append(arrow)
                             drawn_count += 1
 
-                print(f"🔗 Drew {drawn_count} synapses above {self.synapse_threshold:.1f}pA threshold")
+                print(f"🔗 Drew {drawn_count} excitatory synapses above {self.synapse_threshold:.1f}pA threshold (causal pairs)")
             else:
                 print("🔗 No synapses to draw (none meet criteria)")
 
