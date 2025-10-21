@@ -6,7 +6,7 @@ Debug script to check inhibitory neuron IDs and how they relate to representatio
 import sys
 sys.path.insert(0, '/Users/rob/Dropbox/workProjects/neurosymbolic-code/neural_simulation_brian2')
 
-from network.hrr_network import HRRNetwork
+from network.brian2_inhib_network import HRRNetwork
 import numpy as np
 
 # Create network with 80 neurons per letter

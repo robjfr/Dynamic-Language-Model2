@@ -16,7 +16,7 @@ from datasets import load_dataset
 # Add path to access network modules
 sys.path.insert(0, '/Users/rob/Dropbox/workProjects/neurosymbolic-code/neural_simulation_brian2')
 
-from network.hrr_network import HRRNetwork
+from network.brian2_inhib_network import HRRNetwork
 
 
 class ShakespeareTrainer:

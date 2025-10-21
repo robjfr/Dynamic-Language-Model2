@@ -10,11 +10,11 @@ from pathlib import Path
 # Add current directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent))
 
-from network.hrr_network import HRRNetwork
+from network.brian2_inhib_network import HRRNetwork
 from utils.config import NetworkConfig
 from nest_visualization.brian2_adapter import Brian2DataAdapter
-from nest_visualization.nest_gui import NestStyleGUI
-from nest_visualization.nest_control_panel import NestStyleControlPanel
+from nest_visualization.brian2_gui import NestStyleGUI
+from nest_visualization.brian2_control_panel import NestStyleControlPanel
 
 
 def main():

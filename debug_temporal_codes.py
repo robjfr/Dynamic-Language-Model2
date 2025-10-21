@@ -3,7 +3,7 @@
 Debug script to check temporal code generation for 80 neurons per letter
 """
 
-from network.hrr_network import HRRNetwork
+from network.brian2_inhib_network import HRRNetwork
 
 # Create network with 80 neurons per letter
 print("=" * 80)

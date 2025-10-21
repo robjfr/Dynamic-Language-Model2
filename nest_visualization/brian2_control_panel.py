@@ -620,7 +620,7 @@ class NestStyleControlPanel:
             brian2_config['eta_backward'] = self.sliders['learning_rate'].val
 
             # Recreate network with current config
-            from network.hrr_network import HRRNetwork
+            from network.brian2_inhib_network import HRRNetwork
             self.network = HRRNetwork(brian2_config)
 
             # Update data adapter with new network
